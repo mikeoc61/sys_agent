@@ -26,3 +26,6 @@ Thumbs.db
 *.local.env
 sys_agent.env
 .sys_agent.env
+
+# Personal, machine-specific Claude Code notes (host aliases, ports)
+CLAUDE.local.md

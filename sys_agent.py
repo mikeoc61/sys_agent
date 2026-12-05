@@ -1118,7 +1118,7 @@ def _gather_memory_policy_linux() -> dict[str, Any]:
     MemoryMax= inert while `systemctl show` still prints them; and on Debian
     /etc/sysctl.conf (linked as 99-sysctl.conf) loads after most
     /etc/sysctl.d files and silently overrides them. Raw /proc/cmdline is
-    deliberately not read: it holds both requests (pibot carries
+    deliberately not read: it holds both requests (the Pi carries
     cgroup_disable= AND cgroup_enable=) plus root=PARTUUID identifiers.
 
       cgroup         v2 | hybrid | v1
@@ -1950,7 +1950,7 @@ def _running_services_darwin(limit: int) -> list[str]:
     the invoking user. Label only — no paths or args. Note the naming-disambig
     payoff is softer than the systemd case: launchd labels are reverse-DNS
     (`homebrew.mxcl.postgresql`) and rarely diverge from what you'd guess the
-    way `openclaw` -> `openclaw-gateway.service` did.
+    way `myapp` -> `myapp-gateway.service` can.
     """
     out = _probe(["launchctl", "list"])
     if out is None:

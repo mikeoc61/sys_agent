@@ -95,7 +95,7 @@ CANNED = {
     "df": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme0n1p2  469G  121G  329G  27% /\n",
     "uptime": " 09:50:12 up 41 days,  3:12,  1 user,  load average: 0.21, 0.18, 0.15\n",
     "free": "               total        used        free      shared  buff/cache   available\nMem:           8.0Gi       2.1Gi       3.4Gi        92Mi       2.6Gi       5.7Gi\nSwap:          2.0Gi          0B       2.0Gi\n",
-    "uname": "Linux pibot 6.12.47+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.12.47-1+rpt1 aarch64 GNU/Linux\n",
+    "uname": "Linux raspberrypi 6.12.47+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.12.47-1+rpt1 aarch64 GNU/Linux\n",
     "cat /proc/meminfo": "MemTotal:        8245680 kB\nMemFree:         3565432 kB\nMemAvailable:    5977104 kB\n",
 }
 

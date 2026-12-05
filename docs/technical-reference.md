@@ -275,7 +275,7 @@ read SMART/health without a probing round trip:
 ```json
 "disks": {
   "mounts": [{
-    "mount": "/media/mikeoc/T72GB",
+    "mount": "/media/pi/T7",
     "device": {
       "name": "/dev/sda",
       "model": "PSSD T7",

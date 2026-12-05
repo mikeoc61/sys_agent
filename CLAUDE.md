@@ -139,15 +139,15 @@ startup prior). E.g. battery SoH passes; SoC fails.
 
 ## Pi deploy
 Read by the personal `/pi-sync` skill (`~/.claude/skills/pi-sync`).
-- Checkout `~/projects/sys_agent` on pibot. `git pull` is the whole deploy:
+- Checkout `~/projects/sys_agent` on the Pi (host alias: `CLAUDE.local.md`). `git pull` is the whole deploy:
   sessions run the checkout through the uv symlink, and no service runs it.
 - Local and Pi checks: the Verification baseline. Then, on every deploy, the
-  hardware harness on pibot under both interpreters, reporting each RESULT
+  hardware harness on the Pi under both interpreters, reporting each RESULT
   line and `[readline]` backend:
   `cd ~/projects/sys_agent && ~/.local/bin/uv run --quiet test_hardware.py; python3 test_hardware.py`.
 - Then derive interactive checks from
   `git diff $(git describe --tags --abbrev=0)..HEAD` and script them on
-  pibot (`test_hardware.run_repl_pty`, or a stdlib pty driver under
+  the Pi (`test_hardware.run_repl_pty`, or a stdlib pty driver under
   `uv run --python 3.13 sys_agent.py`). Never approve a command: answer any
   approval prompt with `q`, point SYS_AUDIT_LOG at a temp copy, confirm no
   audit record has a `returncode`, clean up /tmp.
@@ -163,7 +163,7 @@ Read by the personal `/pi-sync` skill (`~/.claude/skills/pi-sync`).
 - Commit freely; **tag only after Pi validation** — both harnesses green on the
   Pi (display-only changes may skip hardware re-test). Never force-update a published tag. Push tags explicitly:
   `git push origin <tag>`. Check `git describe --tags` before choosing a number.
-  Tags come after the Pi sync, so then run `git fetch --tags` on pibot, or its
+  Tags come after the Pi sync, so then run `git fetch --tags` on the Pi, or its
   `/version` reports the previous tag.
 - Do not tag or push without explicit instruction.
 

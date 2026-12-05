@@ -1324,7 +1324,7 @@ if not ok_rs: fails.append("reset-clears-aborted")
 
 # 24) Run through the documented shortcut (a symlink in ~/.local/bin), the
 #     git lookups must see the checkout the link points to, not the link's
-#     directory: from pibot, /version said "unversioned copy" and a behind
+#     directory: from the Pi, /version said "unversioned copy" and a behind
 #     install would get the vague "differs" notice instead of "N behind".
 _ln_dir = _tf.mkdtemp()
 _ln = os.path.join(_ln_dir, "sys_agent")
@@ -1377,7 +1377,7 @@ print(f"[sar] history fact: counts data files only, 0 when never collected, "
 if not ok_sar: fails.append("sar-history")
 
 # 22) memory_policy: drives the real _gather_memory_policy_linux over fixture
-#     trees shaped like pibot's raw /sys and /proc. The Pi-OS-default case is
+#     trees shaped like a Pi's raw /sys and /proc. The Pi-OS-default case is
 #     the one that matters: limits configured, memory controller off.
 def _mp_fixture(files: dict[str, str]) -> tuple[str, dict[str, str]]:
     base = _tf.mkdtemp()
@@ -1394,8 +1394,8 @@ def _mp_fixture(files: dict[str, str]) -> tuple[str, dict[str, str]]:
 
 _SWAPS_HDR = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
 _mp_cases = {
-    # pibot after cgroup_enable=memory psi=1 (6.12: no memory row in /proc/cgroups)
-    "pibot": ({"cgroup/cgroup.controllers": "cpuset cpu io memory pids\n",
+    # Pi after cgroup_enable=memory psi=1 (6.12: no memory row in /proc/cgroups)
+    "pi": ({"cgroup/cgroup.controllers": "cpuset cpu io memory pids\n",
                "proc/cgroups": "#subsys_name\thierarchy\tnum_cgroups\tenabled\n"
                                "cpuset\t0\t116\t1\npids\t0\t116\t1\n",
                "proc/pressure/memory": "some avg10=0.00 avg60=0.01 avg300=0.04 total=1\n"
