@@ -105,6 +105,11 @@ out of the README; link to the page that owns it.
   on Ctrl-C (`CommandInterrupted`), and in the audit log. Never report a clean
   stop without that check, and do not escalate to `sudo kill`.
 
+- **Rollback removes messages, not effects.** Every `del messages[turn_start:]`
+  path relies on the check after the tool loop to queue the turn's commands
+  (`untold_ran`) for the next user message. Record a command in `ran` as soon
+  as it starts, and clear `untold_ran` wherever the conversation is reset.
+
 ## Startup facts (host priors)
 Three-filter rule — reject an addition if it is (1) already collected,
 (2) privacy/security-excluded, or (3) volatile/live (belongs in a command, not a

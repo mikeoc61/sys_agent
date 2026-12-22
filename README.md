@@ -196,9 +196,10 @@ follow-up questions in the same session.
 **To interrupt:** press Ctrl-C during a task. sys_agent cancels the current
 operation and returns to the question prompt. Commands that already completed
 are not undone. If part of a `sudo` command could not be stopped, sys_agent
-names what is still running. The interrupted exchange is removed from the conversation,
-while its command audit records remain. With automatic approval on, Ctrl-C is
-the only way to stop a run, because there is no per-command prompt to answer.
+names what is still running. The interrupted exchange is removed from the
+conversation, but the AI is told with your next question which commands had
+already run. Their audit records remain too. With automatic approval on, Ctrl-C
+is the only way to stop a run, because there is no per-command prompt to answer.
 
 **To exit:** type `/exit` at the question prompt, or press Ctrl-D there.
 Ctrl-C at an empty prompt clears the line without quitting.

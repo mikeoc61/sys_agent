@@ -1793,6 +1793,90 @@ print(f"[shell] commands run in the shell the facts name: "
       f"{'OK' if ok_shell else f'FAIL {_r!r}'}")
 if not ok_shell: fails.append("command-shell")
 
+
+# 27) a stopped workflow is rolled out of the conversation, but its commands
+#     stay done. The model used to forget it had, say, already stopped a
+#     service. The next question must carry what ran: once, across repeated
+#     stops, for every way a turn is rolled back, and never past a reset.
+def _repl27(script, inputs):
+    """Real run_repl(): `script` is a list of turns (or exceptions to raise),
+    a command starting STOP is answered q, BREAK is interrupted while running.
+    Returns (user texts sent at each chat() call, screen output)."""
+    sent, turns, lines = [], iter(script), iter(inputs)
+    def chat(messages, system, thinking=False, effort="high"):
+        sent.append([m["content"] for m in messages if m.get("role") == "user"])
+        step = next(turns)
+        if isinstance(step, BaseException): raise step
+        return step
+    def ask(prompt):
+        try: return next(lines)
+        except StopIteration: raise EOFError
+    def approve(cmd, why, auto, timeout=None):
+        return ("stop" if cmd.startswith("STOP") else "run"), None
+    def run(cmd, timeout=None):                             # NO-SPAWN
+        if cmd.startswith("BREAK"):
+            raise S.CommandInterrupted(["501 root dpkg"])
+        if cmd.startswith("SLOW"):
+            return S.CmdResult(cmd, 124, "", "TIMEOUT", stopped=True)
+        return S.CmdResult(cmd, 0, "stubbed", "")
+    def provider(*a):
+        p = _mk(S.OpenAIProvider, "openai", "gpt-5.4-mini"); p.chat = chat
+        return p
+    names = _names26 + ("make_provider",)
+    saved, out = {n: getattr(S, n) for n in names}, io.StringIO()
+    try:
+        S.gather_host_facts = lambda: {"node": "t", "system": "T", "machine": "m"}
+        S.build_system_prompt = lambda facts: SYS
+        S.colored_input, S.prompt_approval, S.execute = ask, approve, run
+        S.make_provider = provider
+        S.SHOW_DISCLAIMER = S.SHOW_PROGRESS = False
+        S._audit_path = None
+        with contextlib.redirect_stdout(out):
+            S.run_repl(provider())
+    finally:
+        for k, v in saved.items(): setattr(S, k, v)
+    return sent, out.getvalue()
+
+_do = lambda cmd: _turn("", [_tc(cmd)])
+_say = lambda: _turn("fine")
+_told = '- exit 0: "systemctl stop web"'
+_sent, _o = _repl27([_do("systemctl stop web"), _do("STOP rm x"), _say(), _say()],
+                    ["fix web", "what next?", "and now?"])
+_q2 = _sent[2][0]
+ok_ran = (len(_sent[2]) == 1 and _told in _q2 and _q2.endswith("\n\nwhat next?")
+          and "fix web" not in _q2 and "STOP rm x" not in _q2   # q'd: never ran
+          and _sent[3] == [_q2, "and now?"]                     # told once, prefix kept
+          and "[1 command(s) had already run" in _o)
+# Nothing ran before the stop: the next question goes out untouched.
+_sent, _o = _repl27([_do("STOP rm x"), _say()], ["fix web", "what next?"])
+ok_ran = ok_ran and _sent[1] == ["what next?"] and "already run" not in _o
+# Two stops in a row, then a failed first call: nothing is lost on the way.
+_sent, _ = _repl27([_do("systemctl stop web"), _do("STOP a"), _do("SLOW upgrade"),
+                    KeyboardInterrupt(), RuntimeError("api down"), _say()],
+                   ["one", "two", "three", "four"])
+_q4 = _sent[-1][-1]
+ok_ran = (ok_ran and len(_sent[-1]) == 1 and _q4.endswith("\n\nfour")
+          and -1 < _q4.find(_told)
+          < _q4.find('stopped early, may be partly done: "SLOW'))
+# Ctrl-C during a command, and a declined reply after one ran.
+_sent, _ = _repl27([_do("BREAK apt"), _say()], ["one", "two"])
+ok_ran = (ok_ran and 'interrupted, may be partly done: "BREAK apt"' in _sent[1][0]
+          and "501 root dpkg" in _sent[1][0])
+_sent, _ = _repl27([_do("systemctl stop web"), _turn(stop=S.STOP_REFUSAL), _say()],
+                   ["one", "two"])
+ok_ran = ok_ran and _told in _sent[2][0]
+# A conversation reset forgets them, as it forgets completed turns.
+for _cmd in ("/reset", "/facts refresh", "/provider openai"):
+    _sent, _ = _repl27([_do("systemctl stop web"), _do("STOP a"), _say()],
+                       ["one", _cmd, "two"])
+    ok_ran = ok_ran and _sent[2] == ["two"]
+_many = S.stopped_work_note([S.ran_entry("x" * 999, S.CmdResult("x", 0, "", ""))] * 45)
+ok_ran = (ok_ran and "5 earlier command(s) not listed" in _many
+          and _many.count("- exit 0:") == 40 and len(_many) < 15000)
+print(f"[stopped] commands already run are told to the model once: "
+      f"{'OK' if ok_ran else 'FAIL'}")
+if not ok_ran: fails.append("stopped-work")
+
 print()
 print("RESULT:", "ALL PASS" if not fails else f"FAILURES: {fails}")
 sys.exit(1 if fails else 0)

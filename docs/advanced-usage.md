@@ -382,7 +382,9 @@ sys_agent inspects the response's stop reason (`stop_reason` on Anthropic,
   ```
 
   Any partial output is discarded and the turn is rolled back as if you had
-  pressed Ctrl-C, so the conversation is left exactly as before you asked.
+  pressed Ctrl-C, so the conversation is left as before you asked. If commands
+  had already run, the model is told with your next question
+  ([details](technical-reference.md#stopped-workflows)).
   The question is kept for `/consult`, which asks the other configured
   providers — they run different classifiers. On DeepSeek the equivalent is
   `finish_reason=content_filter`. On OpenAI it is a `refusal` part in the

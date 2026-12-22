@@ -465,6 +465,30 @@ The deny list is intentionally short and pattern-matched. It is **not** a
 substitute for paying attention to the approval prompt. Sandbox the agent
 (VM, container, `firejail`) if you want to test it on untrusted prompts.
 
+## Stopped workflows
+
+Stopping a workflow (`q`, Ctrl-C, or a declined reply) removes the whole turn
+from the conversation, which keeps the message history valid for every
+provider. Commands that had already run still took effect, so sys_agent keeps a
+record of them and puts it ahead of your next question:
+
+```text
+[Note from sys_agent, not typed by the user. Earlier work was stopped and removed from this conversation, but these commands had already run on the host, oldest first. ...
+- exit 0: "sudo systemctl stop nginx"
+- interrupted, may be partly done: "sudo apt-get upgrade -y"
+End of note. The user's message follows.]
+```
+
+- Each entry has the outcome and the command as it ran, including your edits,
+  plus any process still running after a stop. Output is not included. Commands
+  you skipped or stopped at the prompt are not listed, because they never ran.
+- The model is told not to repeat, undo or resume that work unless asked.
+- The record is sent once. If the next turn is stopped too, it carries over and
+  grows. The latest 40 commands are listed, each cut at 300 characters.
+- A line on screen says when a record is waiting. `/reset`, `/provider` and
+  `/facts refresh` start a new conversation and discard it.
+- `/consult` includes the record when the question it re-poses carried one.
+
 ## Audit log
 
 A forensic record of what the agent did — **observability, not a control**. It

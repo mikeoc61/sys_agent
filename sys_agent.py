@@ -2379,6 +2379,7 @@ class CmdResult:
     stderr: str
     truncated: bool = False
     survivors: list[str] = field(default_factory=list)  # outlived a stop
+    stopped: bool = False       # ended by the time or output limit
 
     @staticmethod
     def _clip(text: str, stream: str) -> tuple[str, bool]:
@@ -2851,7 +2852,7 @@ def execute(cmd: str, timeout: int | None = None) -> CmdResult:
         err = "\n".join(part for part in
                         (err.rstrip(), why, survivor_note(survivors)) if part)
         return CmdResult(cmd, 124 if stopped == "timeout" else 125, out, err,
-                         survivors=survivors)
+                         survivors=survivors, stopped=True)
     return CmdResult(cmd, proc.returncode, out, err)
 
 
@@ -4433,6 +4434,47 @@ def run_consult(
                   f"in={c_in} out={c_out}]"))
 
 
+# Bounds on the record of commands from a stopped workflow.
+_RAN_MAX = 40
+_RAN_CMD_CHARS = 300
+
+
+def ran_entry(cmd: str, result: CmdResult | None, left: str = "") -> str:
+    """One line for a command that started: its outcome, then the command.
+    `result` is None when Ctrl-C interrupted it; `left` is its survivor_note."""
+    if result is None:
+        outcome = "interrupted, may be partly done"
+    elif result.stopped:
+        outcome = f"exit {result.returncode}, stopped early, may be partly done"
+    else:
+        outcome = f"exit {result.returncode}"
+    shown = cmd if len(cmd) <= _RAN_CMD_CHARS else cmd[:_RAN_CMD_CHARS] + "..."
+    return (f"- {outcome}: {json.dumps(shown, ensure_ascii=False)}"
+            + (f" ({left})" if left else ""))
+
+
+def stopped_work_note(ran: list[str]) -> str:
+    """Text put ahead of the next question after a workflow was stopped, or "".
+
+    Stopping rolls the whole turn out of the conversation, but not off the
+    host: the model used to forget that it had already upgraded a package or
+    stopped a service. It goes in the next user message, not one of its own,
+    so roles still alternate and the history already sent stays unchanged."""
+    if not ran:
+        return ""
+    omitted = len(ran) - _RAN_MAX
+    return "\n".join([
+        "[Note from sys_agent, not typed by the user. Earlier work was stopped "
+        "and removed from this conversation, but these commands had already "
+        "run on the host, oldest first. Their output is gone; any changes "
+        "remain. Take them into account and check current state before relying "
+        "on it. Do not repeat, undo or resume that work unless asked.",
+        *([f"- {omitted} earlier command(s) not listed"] if omitted > 0 else []),
+        *ran[-_RAN_MAX:],
+        "End of note. The user's message follows.]",
+        "", ""])
+
+
 def run_repl(provider: Provider) -> None:
     global _color_enabled, _audit_path
     facts_verbose = False
@@ -4450,6 +4492,9 @@ def run_repl(provider: Provider) -> None:
     # Keep the last aborted question for /consult, even after a provider
     # switch. Clear it after the next normally completed turn.
     aborted_turn_events: list[CanonicalEvent] | None = None
+    # Commands run by turns that were rolled back, not yet told to the model.
+    # Cleared whenever the conversation itself is reset.
+    untold_ran: list[str] = []
 
     def fmt_tokens(u: Usage) -> str:
         ctx = u.context_tokens
@@ -4585,6 +4630,7 @@ def run_repl(provider: Provider) -> None:
             last_usage = Usage()
             # Remove the saved question too so /consult respects the reset.
             aborted_turn_events = None
+            untold_ran.clear()
             print(dim("[conversation reset, token counters cleared]"))
             continue
         if meta == "/version":
@@ -4659,6 +4705,7 @@ def run_repl(provider: Provider) -> None:
             # Host facts and toggles are preserved.
             system = build_system_prompt(facts)
             messages = provider.initial_messages(system)
+            untold_ran.clear()
             session_in = session_out = 0
             last_usage = Usage()
             ctx_window = CONTEXT_WINDOWS.get(provider.model)
@@ -4712,6 +4759,7 @@ def run_repl(provider: Provider) -> None:
                     continue
                 facts_verbose, facts, system = want_verbose, new_facts, new_system
                 messages = provider.initial_messages(system)
+                untold_ran.clear()
                 session_in = session_out = 0
                 last_usage = Usage()
                 print(dim(
@@ -4832,7 +4880,9 @@ def run_repl(provider: Provider) -> None:
 
         # Remember where this turn starts so cancellation can remove it from history.
         turn_start = len(messages)
-        messages.append({"role": "user", "content": user_in})
+        ran: list[str] = []             # commands this turn started
+        messages.append({"role": "user",
+                         "content": stopped_work_note(untold_ran) + user_in})
 
         # Keep calling the model until it stops requesting tools.
         iteration = 0
@@ -4964,6 +5014,7 @@ def run_repl(provider: Provider) -> None:
                     # execute() has already stopped what it could. Record the
                     # interrupt before rolling back the conversation.
                     left = survivor_note(getattr(e, "survivors", []))
+                    ran.append(ran_entry(to_run, None, left))
                     if left:
                         print(fail("\n[interrupted — command only partly "
                                    "stopped]"))
@@ -4976,6 +5027,8 @@ def run_repl(provider: Provider) -> None:
                                + (f"; {left}" if left else ""))
                     stop_turn = True
                     break
+                left = survivor_note(result.survivors)
+                ran.append(ran_entry(to_run, result, left))
                 exit_str = f"[exit={result.returncode}]"
                 print(ok(exit_str) if result.returncode == 0 else fail(exit_str))
                 if result.stdout:
@@ -4990,7 +5043,7 @@ def run_repl(provider: Provider) -> None:
                 audit("edit" if edited else "run", cmd, explanation=why,
                       edited=edited, returncode=result.returncode,
                       truncated=result.truncated, timeout=limit,
-                      note=survivor_note(result.survivors),
+                      note=left,
                       stdout=result.stdout, stderr=result.stderr)
 
             if stop_turn:
@@ -5003,6 +5056,16 @@ def run_repl(provider: Provider) -> None:
                 break
 
             provider.append_tool_results(messages, results)
+
+        # However the turn ended, an unchanged length means it was rolled back.
+        # Its commands still ran, so keep them (and any it was itself carrying)
+        # for the next question. A turn that stayed has delivered them.
+        if len(messages) > turn_start:
+            untold_ran.clear()
+        elif ran:
+            untold_ran.extend(ran)
+            print(dim(f"[{len(ran)} command(s) had already run; the model will "
+                      "be told with your next question]"))
 
 
 # -----------------------------------------------------------------------------
