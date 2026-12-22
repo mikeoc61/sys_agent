@@ -154,6 +154,7 @@ CONTEXT_WINDOWS: dict[str, int] = {
     # Anthropic
     "claude-haiku-4-5-20251001": 200_000,
     "claude-haiku-5-5":        1_000_000,
+    "claude-sonnet-5-6":       1_000_000,
     "claude-sonnet-5-5":       1_000_000,
     "claude-sonnet-5":         1_000_000,
     "claude-sonnet-4-6":       1_000_000,
@@ -161,6 +162,7 @@ CONTEXT_WINDOWS: dict[str, int] = {
     "claude-opus-4-8":         1_000_000,
     "claude-opus-5":           1_000_000,
     "claude-opus-5-5":         1_000_000,
+    "claude-opus-5-6":         1_000_000,
     "claude-fable-5":          1_000_000,
     "claude-fable-5-1":        1_000_000,
     "claude-fable-5-2":        1_000_000,
@@ -182,8 +184,8 @@ PROVIDER_MODELS: dict[str, tuple[str, ...]] = {
     ),
     "anthropic": (
         "claude-haiku-5-5",
-        "claude-sonnet-5-5",
-        "claude-opus-5-5",
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
     ),
     "deepseek": (
         "deepseek-flash",
@@ -301,8 +303,8 @@ def _thinking_off_payload(model: str) -> dict[str, str] | None:
 # the 4096 cap could cut off a hard turn, and stream, since the SDK rejects
 # that limit on non-streaming requests.
 _THINKING_ALWAYS_ON_MODELS = frozenset({
-    "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1",
-    "claude-fable-5-2",
+    "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6",
+    "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
 })
 
 def _thinking_always_on(model: str) -> bool:

@@ -109,6 +109,13 @@ rejects replayed thinking blocks if earlier history was edited, on every
 account, so the rollback check is what shows sys_agent's history handling is
 compatible. All three passed on the Pi on 2026-11-11 (anthropic SDK 1.17.0).
 
+Six checks cover Claude Sonnet 5.6 and Opus 5.6, which also cannot turn thinking
+off: `_off`, `_toggle` and `_roundtrip` for each. The roundtrip rolls back a
+turn, switches to Haiku 5.5 and back, and asserts that no request changed a
+message already sent. It ends with a control that edits the system prompt and
+must get a 400; without it, a clean run would not show that the API's history
+check was active. All six passed on the Mac on 2026-12-22.
+
 Four `ds_*` checks cover DeepSeek and need `DEEPSEEK_API_KEY`: `deepseek-flash`
 thinking on, off, and an on(max)→off→on(low) toggle, plus the retired
 `deepseek-v4-flash` name on the same toggle. They assert `enabled` plus a

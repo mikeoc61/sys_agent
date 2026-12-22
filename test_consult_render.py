@@ -626,6 +626,10 @@ _ant_want = {
     ("claude-sonnet-5", False): ({"type": "disabled"}, _SMALL, False),
     ("claude-haiku-5-5", False): ({"type": "disabled"}, _SMALL, False),
     ("claude-haiku-5-5", True): ({"type": "adaptive"}, _BIG, True),
+    ("claude-opus-5-6", False): (None, _BIG, True),
+    ("claude-opus-5-6", True): ({"type": "adaptive"}, _BIG, True),
+    ("claude-sonnet-5-6", False): (None, _BIG, True),
+    ("claude-sonnet-5-6", True): ({"type": "adaptive"}, _BIG, True),
     ("claude-sonnet-5-5", False): ({"type": "between_tools"}, _SMALL, False),
     ("claude-sonnet-5-5", True): ({"type": "adaptive"}, _BIG, True),
     ("claude-haiku-4-5-20251001", False): (None, _SMALL, False),
@@ -688,6 +692,10 @@ ok_ant = (_ant_got == _ant_want
           and _prov("claude-opus-5-5").thinking_status(False)
               == "on (always on for claude-opus-5-5)"
           and _prov("claude-opus-5-5").thinking_active(False)
+          and _prov("claude-opus-5-6").thinking_status(False)
+              == "on (always on for claude-opus-5-6)"
+          and _prov("claude-sonnet-5-6").thinking_status(False)
+              == "on (always on for claude-sonnet-5-6)"
           and _prov("claude-fable-5-2").thinking_status(False)
               == "on (always on for claude-fable-5-2)"
           and _prov("claude-haiku-4-5-20251001").thinking_status(False) == "off"
@@ -711,11 +719,12 @@ ok_ant = (_ant_got == _ant_want
           and all(v.get("type") in ("disabled", "between_tools") and len(v) == 1
                   for v in S._THINKING_OFF_PAYLOAD.values())
           and S.PROVIDER_MODELS["anthropic"] == (
-              "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
+              "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6")
           and "claude-haiku-4-5-20251001" in S.CONTEXT_WINDOWS
           and all(m in S.CONTEXT_WINDOWS for m in
                   S.PROVIDER_MODELS["anthropic"] + tuple(S._THINKING_OFF_PAYLOAD)
-                  + tuple(S._THINKING_ALWAYS_ON_MODELS) + ("claude-opus-4-8",)))
+                  + tuple(S._THINKING_ALWAYS_ON_MODELS)
+                  + ("claude-opus-4-8", "claude-sonnet-5-5")))
 _ant_bad = {k: v for k, v in _ant_got.items() if v != _ant_want[k]}
 print(f"[anthropic] thinking routing (always-on / default-on / off), list: "
       f"{'OK' if ok_ant else f'FAIL {_ant_bad}'}")

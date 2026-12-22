@@ -31,6 +31,18 @@ Checks:
                    REPL's Ctrl-C / refusal path, `del messages[turn_start:]`)
                    and a third is sent. Fable 5.2 enforces the history-editing
                    check on every account; a trailing removal must not 400.
+  opus56_off, sonnet56_off
+                   Claude 5.6, /thinking off: thinking cannot be turned off, so
+                   the same shape as fable52_off.
+  opus56_toggle, sonnet56_toggle
+                   on(high) -> off -> on(xhigh) over one history.
+  opus56_roundtrip, sonnet56_roundtrip
+                   5.6 on(high), a second turn rolled back whole, a third turn
+                   after /model claude-haiku-5-5 (off), a fourth back on 5.6
+                   (off). Every request's messages must extend what was sent
+                   before, thinking blocks included. Then a control: the same
+                   history with an edited system prompt must 400, which shows
+                   the prefix check was live and the clean run means something.
   ds_flash_on      deepseek-flash, /thinking on (high): enabled+reasoning_effort
                    on every request; reasoning_content replays with no 400.
   ds_flash_off     deepseek-flash, /thinking off: thinking=disabled on every
@@ -89,6 +101,7 @@ PROMPTS = [
     "Check how full the root filesystem is and how long the system has been up, then summarize in two sentences.",
     "Now check memory usage and tell me whether anything looks concerning.",
     "Last one: what kernel version is running?",
+    "And how long has it been up? Run uptime again to confirm.",
 ]
 
 CANNED = {
@@ -112,6 +125,7 @@ class Spy:
 
     def __init__(self, provider: S.AnthropicProvider) -> None:
         self.requests: list[dict[str, Any]] = []
+        self.sent: list[str] = []       # each request's messages, serialized
         msgs = provider.client.messages
         real_create, real_stream = msgs.create, msgs.stream
 
@@ -128,7 +142,13 @@ class Spy:
 
     def _record(self, kw: dict[str, Any], streamed: bool) -> None:
         eb = kw.get("extra_body") or {}
+        history = kw.get("messages", [])
+        self.sent.append(json.dumps(history))
         self.requests.append({
+            "model": kw.get("model"),
+            "n_thinking_replayed": sum(
+                1 for m in history if isinstance(m["content"], list)
+                for b in m["content"] if b.get("type") == "thinking"),
             "thinking": eb.get("thinking", kw.get("thinking")),
             "output_config": eb.get("output_config"),
             "max_tokens": kw.get("max_tokens"),
@@ -237,7 +257,8 @@ def run_prompt(provider: S.Provider, messages: list[dict], system: str,
 
 def session(model: str, phases: list[tuple[bool, str]], system: str,
             rollback_phase: int | None = None,
-            switch: tuple[int, str] | None = None,
+            switch: dict[int, str] | None = None,
+            control: bool = False,
             seed: list["S.CanonicalEvent"] | None = None) -> dict[str, Any]:
     provider: S.Provider
     spy: Spy | DSSpy | OAISpy
@@ -252,21 +273,66 @@ def session(model: str, phases: list[tuple[bool, str]], system: str,
                             else provider.initial_messages(system))
     log: list[dict] = []
     error = None
+    control_error = None
     try:
         for i, (prompt, (thinking, effort)) in enumerate(zip(PROMPTS, phases)):
-            if switch and i == switch[0]:
-                provider.model = switch[1]      # what /model does: history kept
+            if switch and i in switch:
+                provider.model = switch[i]      # what /model does: history kept
             turn_start = len(messages)
             run_prompt(provider, messages, system, prompt, thinking, effort, log)
             if i == rollback_phase:
                 # Same edit the REPL makes on Ctrl-C / refusal / stopped turn.
                 del messages[turn_start:]
+        if control:
+            # Deliberate prefix edit, after the real run so it cannot affect it.
+            probe = messages + [{"role": "user", "content": "Thanks."}]
+            try:
+                provider.chat(probe, system + "\nEdited.", thinking=False)
+                control_error = "none: request succeeded"
+            except Exception as e:
+                control_error = f"{getattr(e, 'status_code', '?')}: {e}"
     except Exception as e:
         error = f"{type(e).__name__}: {S.explain_api_error(e) if hasattr(S, 'explain_api_error') else e}"
         error += "\n" + traceback.format_exc(limit=3)
     return {"model": model, "turns": log, "requests": spy.requests, "error": error,
             "response_models": getattr(spy, "models", []),
+            "control_error": control_error,
+            "history_edits": history_edits(getattr(spy, "sent", [])),
             "tool_rounds": sum(1 for t in log if t["tool_calls"])}
+
+
+def history_edits(sent: list[str]) -> list[int]:
+    """Indexes of requests that changed a message the previous request sent.
+
+    Within a turn (same last user prompt) a request must extend the previous
+    one. A new prompt may follow a rollback, which removes a whole trailing
+    turn, so there only the messages before that prompt are compared."""
+    bad = []
+    for i in range(1, len(sent)):
+        old, new = json.loads(sent[i - 1]), json.loads(sent[i])
+        k = max(j for j, m in enumerate(new) if isinstance(m["content"], str))
+        same_turn = old[k:k + 1] == new[k:k + 1]
+        n = len(old) if same_turn else min(k, len(old))
+        if new[:n] != old[:n]:
+            bad.append(i)
+    return bad
+
+
+def expect_roundtrip(res: dict, model: str) -> list[str]:
+    bad = []
+    reqs = res["requests"]
+    models = [r["model"] for r in reqs]
+    if models[-1:] != [model] or "claude-haiku-5-5" not in models:
+        bad.append(f"switch away and back not exercised: {models}")
+    if not any(r["n_thinking_replayed"] for r in reqs if r["model"] == model):
+        bad.append("no thinking blocks replayed (case not exercised)")
+    elif not reqs[-1]["n_thinking_replayed"]:
+        bad.append("no thinking blocks in the final request")
+    if res["history_edits"]:
+        bad.append(f"requests {res['history_edits']} edited earlier messages")
+    if not (res["control_error"] or "").startswith("400"):
+        bad.append(f"control edit did not 400: {res['control_error']}")
+    return bad
 
 
 def expect_off(res: dict, payload: dict) -> list[str]:
@@ -290,7 +356,10 @@ def expect_always_on(res: dict, model: str) -> list[str]:
             bad.append(f"req{i} thinking={r['thinking']} output_config={r['output_config']}")
         if not r["streamed"] or r["max_tokens"] != S.ANTHROPIC_THINKING_MAX_TOKENS:
             bad.append(f"req{i} streamed={r['streamed']} max_tokens={r['max_tokens']}")
-    want = f"on (always on for {model})"
+    # A model not yet in sys_agent's tables gets the same request shape but
+    # reports itself as unverified, so it can be probed before it is added.
+    want = (f"off (unverified for {model}: it may think by default)"
+            if S._thinking_unverified(model) else f"on (always on for {model})")
     if not all(t["status"] == want for t in res["turns"]):
         bad.append(f"status line not {want!r}")
     return bad
@@ -406,6 +475,12 @@ def main() -> int:
         "fable52_off": ("claude-fable-5-2", [off, off, off]),
         "fable52_toggle": ("claude-fable-5-2", [(True, "low"), off, (True, "low")]),
         "fable52_rollback": ("claude-fable-5-2", [off, off, off]),
+        "opus56_off": ("claude-opus-5-6", [off, off, off]),
+        "opus56_toggle": ("claude-opus-5-6", [(True, "high"), off, (True, "xhigh")]),
+        "opus56_roundtrip": ("claude-opus-5-6", [(True, "high"), off, off, off]),
+        "sonnet56_off": ("claude-sonnet-5-6", [off, off, off]),
+        "sonnet56_toggle": ("claude-sonnet-5-6", [(True, "high"), off, (True, "xhigh")]),
+        "sonnet56_roundtrip": ("claude-sonnet-5-6", [(True, "high"), off, off, off]),
         "ds_flash_on": ("deepseek-flash", [(True, "high")] * 3),
         "ds_flash_off": ("deepseek-flash", [off, off, off]),
         "ds_flash_toggle": ("deepseek-flash", [(True, "max"), off, (True, "low")]),
@@ -454,8 +529,12 @@ def main() -> int:
         print(f"[{name}] {model} ...", flush=True)
         res = session(model, phases, system,
                       rollback_phase=1 if name in ("fable52_rollback", "oai_rollback",
-                                                   "oai_rollback62") else None,
-                      switch=(1, "gpt-6-luna") if name in ("oai_switch", "oai_switch62") else None,
+                                                   "oai_rollback62")
+                      or name.endswith("_roundtrip") else None,
+                      switch={1: "gpt-6-luna"} if name in ("oai_switch", "oai_switch62")
+                      else {2: "claude-haiku-5-5", 3: model} if name.endswith("_roundtrip")
+                      else None,
+                      control=name.endswith("_roundtrip"),
                       seed=consult_seed if name == "oai_consult" else None)
         bad = check_common(res)
         if name == "sonnet55_off":
@@ -472,9 +551,11 @@ def main() -> int:
             kinds = [(r["thinking"] or {}).get("type") for r in res["requests"]]
             if "between_tools" not in kinds or "adaptive" not in kinds:
                 bad.append(f"toggle did not exercise both modes: {kinds}")
-        elif name in ("fable52_off", "fable52_rollback"):
+        elif name in ("opus56_roundtrip", "sonnet56_roundtrip"):
+            bad += expect_roundtrip(res, model)
+        elif name in ("fable52_off", "fable52_rollback", "opus56_off", "sonnet56_off"):
             bad += expect_always_on(res, model)
-        elif name == "fable52_toggle":
+        elif name in ("fable52_toggle", "opus56_toggle", "sonnet56_toggle"):
             kinds = [(r["thinking"] or {}).get("type") for r in res["requests"]]
             if "adaptive" not in kinds or None not in kinds:
                 bad.append(f"toggle did not exercise both modes: {kinds}")
@@ -492,7 +573,7 @@ def main() -> int:
         elif name.startswith("oai_"):
             bad += expect_oai(name, res)
         if name in ("sonnet55_off", "haiku55_off", "haiku55_on", "opus55_off",
-                    "fable52_off"):
+                    "fable52_off", "opus56_off", "sonnet56_off"):
             bad += expect_cache(res)
         cache = [(t["in"], t["cache_read"], t["cache_write"]) for t in res["turns"]]
         res["pass"] = not bad

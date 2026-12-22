@@ -113,7 +113,8 @@ value (2026-11-16); no model accepts `minimal`.
 
 ## Anthropic
 
-Checked October 2026; Fable 5.2 in November 2026. The per-model thinking-off
+Checked October 2026; Fable 5.2 in November 2026; the 5.6 models in December
+2026. The per-model thinking-off
 forms are in `_THINKING_OFF_PAYLOAD` and the models that cannot turn thinking
 off are in `_THINKING_ALWAYS_ON_MODELS`; the comments there explain how
 sys_agent handles each.
@@ -130,8 +131,43 @@ sys_agent handles each.
     October 2026). The server default effort is medium.
   - Accepts a forced `tool_choice`; rejects prefill and sampling parameters
     (sys_agent uses neither).
+- **`claude-sonnet-5-6`**: $2/$10, cache reads $0.10, the same as Sonnet 5.5. In
+  the Models API since 2026-12-21: 1M context, 128K max output. Listed
+  2026-12-22 in place of Sonnet 5.5.
+  - Thinking is always on: `{"type":"disabled"}` and `{"type":"between_tools"}`
+    both return a 400 (probe 2026-12-22). This is the one loss against Sonnet
+    5.5. The server default effort is medium (Sonnet 5.5: high).
+  - Checks replayed thinking blocks for edited history on every account. The
+    `sonnet56_*` live probes passed on the Mac on 2026-12-22: blocks replay
+    across an on/off toggle, a turn rollback, and a `/model` switch to Haiku 5.5
+    and back, while a deliberately edited system prompt returned a 400.
+  - With `/thinking off`, one three-prompt probe session used 1501 output tokens
+    against 1821 on Sonnet 5.5, about $0.042 against $0.047 (one run each).
+  - Rejects a forced `tool_choice` (sys_agent sends `auto`). Not a Covered
+    Model, so it has no 30-day data-retention requirement.
+- **`claude-opus-5-6`**: $4/$20, cache reads $0.20, the same as Opus 5.5. In the
+  Models API since 2026-12-21: 1M context, 128K max output. Listed 2026-12-22 in
+  place of Opus 5.5.
+  - A Covered Model: Anthropic requires 30-day data retention, and an
+    organization set up without it gets a 400. Opus 5.5 has no such requirement.
+  - Thinking is always on: `{"type":"disabled"}` and `{"type":"between_tools"}`
+    both return a 400 (probe 2026-12-22). The server default effort is medium.
+  - Checks replayed thinking blocks for edited history on every account. The
+    `opus56_*` live probes passed on the Mac on 2026-12-22, covering the same
+    toggle, rollback, model switch and edited-prompt control as Sonnet 5.6.
+  - With `/thinking off`, one three-prompt probe session used 1659 output tokens
+    against 2033 on Opus 5.5, about $0.091 against $0.097 (one run each).
+  - Rejects a forced `tool_choice`.
+
+### Unlisted
+
+- **`claude-haiku-4-5-20251001`**: $1/$5. The default until 2026-11-11, when
+  Haiku 5.5 replaced it at a tenth of the price. It uses the legacy
+  enabled-plus-`budget_tokens` thinking form and has a 200K window.
 - **`claude-sonnet-5-5`**: $2/$10, cache reads $0.10 (0.05x; Sonnet 5 charged
-  $0.20). In the API since 2026-09-28.
+  $0.20). In the API since 2026-09-28. Listed until 2026-12-22, when Sonnet 5.6
+  replaced it at the same price. The only Claude model whose thinking-off form
+  is `between_tools`.
   - Adaptive thinking runs by default, and `{"type":"disabled"}` is rejected.
     Its lowest setting is `{"type":"between_tools"}`: no up-front thinking, but
     notes written between tool calls still come back as thinking blocks with
@@ -141,8 +177,9 @@ sys_agent handles each.
     (2026-10-15), `capabilities.thinking.types.between_tools` is true only for
     this model.
   - Rejects a forced `tool_choice` (sys_agent sends `auto`).
-- **`claude-opus-5-5`**: $4/$20, cache reads $0.20 (0.05x). The current Opus, in
-  the API since 2026-09-21.
+- **`claude-opus-5-5`**: $4/$20, cache reads $0.20 (0.05x). In the API
+  since 2026-09-21. Listed until 2026-12-22, when Opus 5.6 replaced it at the
+  same price. Unlike 5.6 it has no 30-day data-retention requirement.
   - Thinking is always on: `{"type":"disabled"}` is rejected at every effort
     (probe 2026-09-24). The server default effort is medium (Opus 5: high).
   - A probe with sys_agent's thinking-off request shape (no thinking field)
@@ -150,12 +187,6 @@ sys_agent handles each.
     four-turn session. Empty thinking blocks (display "omitted") replay
     without error.
   - Rejects a forced `tool_choice`.
-
-### Unlisted
-
-- **`claude-haiku-4-5-20251001`**: $1/$5. The default until 2026-11-11, when
-  Haiku 5.5 replaced it at a tenth of the price. It uses the legacy
-  enabled-plus-`budget_tokens` thinking form and has a 200K window.
 - **`claude-sonnet-5`**: $2/$10. Sonnet 5.5 has the same price and half the
   cache-read rate (unlisted 2026-10-20). Thinking is on by default; the off
   form is `{"type":"disabled"}`.

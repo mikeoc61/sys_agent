@@ -51,7 +51,7 @@ Provider and model selection are no longer startup-only. During a session:
 /provider deepseek
 /model
 /model gpt-5.4-mini
-/model claude-sonnet-5-5
+/model claude-sonnet-5-6
 /model deepseek-flash
 ```
 
@@ -117,7 +117,12 @@ turn thinking off (see [extended thinking](#extended-thinking)). On 2026-10-20,
 cache-read rate), and `claude-haiku-5-5` was added ($0.10/$0.50 for prompts up
 to 100K tokens, $0.50/$2.50 above). On 2026-11-11 Haiku 5.5 became the default
 and `claude-haiku-4-5-20251001` ($1/$5) left the model list: Haiku 5.5 passed
-the live tool-loop checks at about one seventh of the cost per session. Existing
+the live tool-loop checks at about one seventh of the cost per session. On
+2026-12-22, `claude-sonnet-5-6` and `claude-opus-5-6` replaced
+`claude-sonnet-5-5` and `claude-opus-5-5` at the same prices. Unlike Sonnet
+5.5, Sonnet 5.6 can't turn thinking off. Anthropic requires 30-day data
+retention for Opus 5.6, so prompts and the command output sent with them are
+kept that long; Opus 5.5 has no such requirement. Existing
 `SYS_ANTHROPIC_MODEL` settings that name the older models keep working with the
 same warning. `claude-fable-5-1` ($10/$50) and `claude-fable-5-2` ($8/$40,
 released 2026-11-09) are recorded but not listed: they are priced for harder
@@ -236,7 +241,7 @@ It is **off by default**: thinking tokens are billed as output (expensive on
 Opus), and routine commands don't need it.
 
 ```text
-/model claude-opus-5-5
+/model claude-opus-5-6
 /thinking on
 /effort xhigh
 ```
@@ -269,14 +274,14 @@ automatically:
   Opus 5, with thinking disabled the model may occasionally phrase a proposed
   command as text rather than a tool call, so use `/thinking on` if you hit
   that.
-- **Anthropic always-on** (Opus 5.5, Fable 5 / 5.1 / 5.2): these models cannot turn
+- **Anthropic always-on** (Opus 5.6 / 5.5, Sonnet 5.6, Fable 5 / 5.1 / 5.2): these models cannot turn
   thinking off; the API rejects `disabled` with a 400. `/thinking off` therefore
   can't be honored. It only stops sys_agent from sending an effort level, so
-  the server default applies (`medium` on Opus 5.5, `high` on Fable). Displays say so: the state
-  reads `on (always on for claude-opus-5-5)` instead of `off`. Because the model
+  the server default applies (`medium` on Opus and Sonnet, `high` on Fable). Displays say so: the state
+  reads `on (always on for claude-opus-5-6)` instead of `off`. Because the model
   may still think, sys_agent uses the thinking-turn output cap and streaming for
   these models even when thinking is off. `/thinking on` sends your `/effort`
-  level as usual, so on Opus 5.5 `/thinking on` with `/effort low` can cost
+  level as usual, so on Opus or Sonnet 5.6 `/thinking on` with `/effort low` can cost
   *less* than "off", which runs at `medium`.
 - **Anthropic models sys_agent does not know** (a `claude-` name it has no
   record of, reached with `/model` or `SYS_ANTHROPIC_MODEL`, usually a new
