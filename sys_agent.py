@@ -251,6 +251,11 @@ OUTPUT_CAPTURE_MAX_BYTES = 4 * 1024 * 1024
 # group on timeout so helpers such as dpkg do not keep running on their own.
 COMMAND_TIMEOUT = 120                          # override: SYS_COMMAND_TIMEOUT
 
+# Longest limit the model may request for one command with timeout_seconds,
+# shown at approval. The default stays short so a hung command fails fast; one
+# fixed limit for everything killed `apt-get full-upgrade` partway through.
+COMMAND_TIMEOUT_MAX = 3600                     # override: SYS_COMMAND_TIMEOUT_MAX
+
 # Anthropic requires max_tokens; pick something generous for tool dialogs.
 ANTHROPIC_MAX_TOKENS = 4096
 
@@ -432,7 +437,7 @@ _DENY_ROOT_TARGETS = frozenset(("/", "/*", "/.", "//"))
 _DENY_BLOCKDEV_RE = re.compile(r"/dev/(?:sd|nvme|mmcblk|vd|hd|disk|loop)\w*\Z")
 _DENY_OF_DEV_RE = re.compile(
     r"\Aof=/dev/(?:sd|nvme|mmcblk|vd|hd|disk|loop)\w*", re.I)
-_DENY_REDIR_RE = re.compile(r"\A\d?>>?\|?(.*)\Z")
+_DENY_REDIR_RE = re.compile(r"\A[\d&]?>>?\|?(.*)\Z")
 
 # readline history settings
 HISTORY_FILE_DEFAULT = "~/.config/sys_agent/history"
@@ -2140,6 +2145,23 @@ def _sudo_mode() -> str | None:
     return "passwordless" if proc.returncode == 0 else "password_required"
 
 
+def _command_shell() -> str:
+    """The shell execute() runs commands in: bash where it exists, else sh.
+
+    Models write bash. Under /bin/sh (dash on Debian) some bash syntax fails
+    loudly and some does not: `192.168.7.{60..62}` stays literal and exits 0,
+    so a scan quietly checks nothing."""
+    return shutil.which("bash") or "/bin/sh"
+
+
+def _command_shell_fact() -> str:
+    """Path plus version. The version matters: macOS ships bash 3.2, which has
+    no associative arrays or mapfile."""
+    path = _command_shell()
+    version = (_probe([path, "-c", "echo $BASH_VERSION"]) or "").strip()
+    return f"{path} (bash {version})" if version else path
+
+
 def gather_host_facts() -> dict[str, Any]:
     uname = platform.uname()
     facts: dict[str, Any] = {
@@ -2148,7 +2170,8 @@ def gather_host_facts() -> dict[str, Any]:
         "machine": uname.machine,
         "node": uname.node,
         "python": platform.python_version(),
-        "shell": os.environ.get("SHELL", "unknown"),
+        "command_shell": _command_shell_fact(),
+        "login_shell": os.environ.get("SHELL", "unknown"),
         "user": os.environ.get("USER") or os.environ.get("USERNAME") or "unknown",
         "cwd": os.getcwd(),
         "home": os.path.expanduser("~"),
@@ -2295,7 +2318,7 @@ TOOL_PARAMETERS = {
         "command": {
             "type": "string",
             "description": (
-                "Exact command as it would be typed into the shell. "
+                "Exact command, run by `command_shell` from the host context. "
                 "Pipes, redirects, and shell builtins are allowed."
             ),
         },
@@ -2304,6 +2327,14 @@ TOOL_PARAMETERS = {
             "description": (
                 "One short sentence: what this does and why. "
                 "Shown to the user during approval."
+            ),
+        },
+        "timeout_seconds": {
+            "type": "integer",
+            "description": (
+                "Optional time limit for this command. Omit it for quick "
+                "commands; set it for work that may outlast the default, such "
+                "as package upgrades. Shown to the user during approval."
             ),
         },
     },
@@ -2347,6 +2378,7 @@ class CmdResult:
     stdout: str
     stderr: str
     truncated: bool = False
+    survivors: list[str] = field(default_factory=list)  # outlived a stop
 
     @staticmethod
     def _clip(text: str, stream: str) -> tuple[str, bool]:
@@ -2493,7 +2525,27 @@ def parse_command_args(args: Any) -> tuple[str, str, str | None]:
     return cmd, why, None
 
 
-def prompt_approval(cmd: str, explanation: str, auto: bool) -> tuple[str, str | None]:
+def parse_timeout(args: Any) -> int:
+    """Time limit in seconds for a run_command call.
+
+    Like the other fields this is model-controlled and unvalidated on the wire
+    (json.loads even accepts NaN). An unusable value means the default rather
+    than an error: the command itself is still valid. Requests are capped at
+    COMMAND_TIMEOUT_MAX, or at the default if the user set that higher."""
+    raw = args.get("timeout_seconds") if isinstance(args, dict) else None
+    if raw is None or isinstance(raw, bool):
+        return COMMAND_TIMEOUT
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return COMMAND_TIMEOUT
+    if seconds < 1:
+        return COMMAND_TIMEOUT
+    return min(seconds, max(COMMAND_TIMEOUT, COMMAND_TIMEOUT_MAX))
+
+
+def prompt_approval(cmd: str, explanation: str, auto: bool,
+                    timeout: int | None = None) -> tuple[str, str | None]:
     """Returns (action, edited_cmd_or_none). action in {run, skip, stop}.
 
     "run"  execute (optionally the edited command).
@@ -2511,6 +2563,8 @@ def prompt_approval(cmd: str, explanation: str, auto: bool) -> tuple[str, str | 
     print(f"{cmd_label('COMMAND:')}  {shown_cmd}")
     print(f"REASON:   {visible(explanation, newlines=False)[0]}")
     print(dim(f"CWD:      {os.getcwd()}"))
+    if timeout is not None and timeout != COMMAND_TIMEOUT:
+        print(f"TIMEOUT:  {timeout}s (default {COMMAND_TIMEOUT}s)")
     print(dim("─" * 72))
     if hidden:
         print(warn_bold(
@@ -2620,6 +2674,66 @@ def _terminate_group(proc: subprocess.Popen) -> None:
         pass
 
 
+# How long a stopped group gets to disappear before it is reported as running,
+# and how many of its processes to name.
+_SURVIVOR_SETTLE = 2.0
+_SURVIVOR_MAX = 5
+
+
+class CommandInterrupted(KeyboardInterrupt):
+    """Ctrl-C during execute(), carrying whatever cleanup could not stop."""
+
+    def __init__(self, survivors: list[str]) -> None:
+        super().__init__()
+        self.survivors = survivors
+
+
+def _group_survivors(pgid: int) -> list[str]:
+    """Processes of a stopped command that are still running, as "pid user
+    args" strings; [] when the group is gone.
+
+    _terminate_group() cannot signal root-owned processes. sudo passes SIGTERM
+    to the command it started but not to that command's children, so stopping
+    `sudo apt-get` can leave dpkg running. They are reported, not killed with
+    `sudo kill`: letting dpkg finish is safer than cutting it off, and nobody
+    approved a second root command."""
+    deadline = time.monotonic() + _SURVIVOR_SETTLE
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return []
+        except PermissionError:
+            pass                        # not ours to signal; ps decides
+        except AttributeError:
+            return []                   # no process groups on this platform
+        # ps, not the signal probe, settles it: zombies still count as members.
+        listing = _probe(["ps", "-axww", "-o", "pid=,pgid=,stat=,user=,args="])
+        if listing is None:
+            found = [f"process group {pgid}"]
+        else:
+            found = []
+            for line in listing.splitlines():
+                parts = line.split(None, 4)
+                if (len(parts) == 5 and parts[1] == str(pgid)
+                        and not parts[2].startswith("Z")):
+                    args = visible(parts[4], newlines=False)[0]
+                    found.append(f"{parts[0]} {parts[3]} {args[:120]}")
+        if not found or time.monotonic() >= deadline:
+            return found
+        time.sleep(0.2)
+
+
+def survivor_note(survivors: list[str]) -> str:
+    """One line naming what is still running after a stop, or ""."""
+    if not survivors:
+        return ""
+    more = len(survivors) - _SURVIVOR_MAX
+    return ("STILL RUNNING, could not be stopped (pid user command): "
+            + "; ".join(survivors[:_SURVIVOR_MAX])
+            + (f"; and {more} more" if more > 0 else ""))
+
+
 def _decode_output(data: bytes) -> str:
     """Bytes -> text the way text-mode pipes did (locale encoding, universal
     newlines), except that undecodable bytes are replaced: a strict decode
@@ -2628,8 +2742,13 @@ def _decode_output(data: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def execute(cmd: str) -> CmdResult:
+def execute(cmd: str, timeout: int | None = None) -> CmdResult:
     """Run one approved command in its own session and return its result.
+
+    `timeout` is the limit in seconds, COMMAND_TIMEOUT when None. A command
+    stopped early keeps the stderr it wrote, with the reason and any process
+    that could not be stopped appended last so clipping never drops them.
+    Ctrl-C raises CommandInterrupted.
 
     stdin is /dev/null. Inherited, it was the REPL's terminal: the new
     session has no controlling tty, so nothing stops the child reading it,
@@ -2643,11 +2762,12 @@ def execute(cmd: str) -> CmdResult:
     child never blocks on a full pipe; the main thread sees the overflow and
     stops the group. As with communicate(), the command is done only when
     both pipes reach EOF and the shell has exited, so a backgrounded
-    descendant holding a pipe still runs into COMMAND_TIMEOUT.
+    descendant holding a pipe still runs into the time limit.
     """
+    limit = COMMAND_TIMEOUT if timeout is None else timeout
     try:
         proc = subprocess.Popen(
-            cmd, shell=True,
+            cmd, shell=True, executable=_command_shell(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=True,
@@ -2679,11 +2799,11 @@ def execute(cmd: str) -> CmdResult:
     for t in pumps:
         t.start()
 
-    def collect() -> tuple[str, str]:
-        # Stop waiting if a process outside the group still holds a pipe open.
+    def collect(wait: float) -> tuple[str, str]:
+        # Stop waiting if a surviving process still holds a pipe open.
         # Keep whatever output the reader collected so far.
         for t in pumps:
-            t.join(timeout=5)
+            t.join(timeout=wait)
         if not any(t.is_alive() for t in pumps):
             for pipe in (proc.stdout, proc.stderr):
                 try:
@@ -2692,8 +2812,9 @@ def execute(cmd: str) -> CmdResult:
                     pass
         return _decode_output(bytes(out_buf)), _decode_output(bytes(err_buf))
 
-    deadline = time.monotonic() + COMMAND_TIMEOUT
+    deadline = time.monotonic() + limit
     stopped = ""                            # "" | "timeout" | "overflow"
+    survivors: list[str] = []
     try:
         while any(t.is_alive() for t in pumps):
             if overflow.is_set():
@@ -2714,20 +2835,23 @@ def execute(cmd: str) -> CmdResult:
                     stopped = "timeout"
         if stopped:
             _terminate_group(proc)
-        out, err = collect()
+            survivors = _group_survivors(proc.pid)
+        out, err = collect(0.2 if survivors else 5)
     except KeyboardInterrupt:
-        # Kill the group before unwinding so Ctrl-C never orphans a command.
+        # Stop the group before unwinding, and tell the caller what it missed.
         _terminate_group(proc)
-        raise
+        raise CommandInterrupted(_group_survivors(proc.pid)) from None
     except Exception as e:                  # noqa: BLE001
         _terminate_group(proc)
         return CmdResult(cmd, 1, "", f"exec error: {e}")
-    if stopped == "timeout":
-        return CmdResult(cmd, 124, out, f"TIMEOUT after {COMMAND_TIMEOUT}s")
-    if stopped == "overflow":
-        return CmdResult(cmd, 125, out, (
-            f"OUTPUT LIMIT: the command wrote more than {cap} bytes and was "
-            "stopped. Narrow it (head, tail, grep, -n, --since) and rerun."))
+    if stopped:
+        why = (f"TIMEOUT after {limit}s" if stopped == "timeout" else
+               f"OUTPUT LIMIT: the command wrote more than {cap} bytes and was "
+               "stopped. Narrow it (head, tail, grep, -n, --since) and rerun.")
+        err = "\n".join(part for part in
+                        (err.rstrip(), why, survivor_note(survivors)) if part)
+        return CmdResult(cmd, 124 if stopped == "timeout" else 125, out, err,
+                         survivors=survivors)
     return CmdResult(cmd, proc.returncode, out, err)
 
 
@@ -3839,8 +3963,13 @@ def build_system_prompt(facts: dict[str, Any]) -> str:
         Rules:
         - Use the run_command tool to gather info OR make changes; do not
           fabricate output.
-        - Tailor every command to the host's OS, distro, shell, and the
-          installed tools listed in `available_tools`. Do not invoke a
+        - Commands run in `command_shell`, not in `login_shell`. Write for that
+          shell and version: bash 3.2 (macOS) lacks associative arrays and
+          `mapfile`, and plain sh lacks brace ranges and `[[ ]]`. A pipeline
+          returns its LAST command's status, so `cmd | tail` hides a failure
+          of `cmd`; in bash, start with `set -o pipefail;` when it matters.
+        - Tailor every command to the host's OS, distro, and the installed
+          tools listed in `available_tools`. Do not invoke a
           package manager or utility that is not present on the host.
         - Prefer non-destructive, read-only commands first. Verify
           assumptions about file paths, services, and versions by inspecting
@@ -3857,6 +3986,18 @@ def build_system_prompt(facts: dict[str, Any]) -> str:
           prints a CLI-stability warning when not on a tty); `dnf` is fine
           on Fedora/RHEL. Add `--no-progress`, `-q`, or equivalent flags
           when a tool offers them and the noise isn't useful.
+        - A command is stopped after {COMMAND_TIMEOUT} seconds unless the call sets
+          `timeout_seconds` (at most {max(COMMAND_TIMEOUT, COMMAND_TIMEOUT_MAX)}). Set it for work that can
+          run longer: package installs and upgrades, image pulls, builds, large
+          copies, long log searches. Cutting off a package manager can leave
+          packages half-configured. Work that may outlast the maximum must be
+          started in the background with its output sent to a log file, then
+          checked with later calls.
+        - `returncode` 124 means the time limit stopped the command. It does
+          NOT mean nothing changed: inspect the resulting state before
+          retrying. If stderr says processes are STILL RUNNING, the work is
+          continuing; check on those pids and let them finish instead of
+          rerunning the command.
         - `sudo` (when present) says whether an approved command can use
           sudo. With no tty, sudo can never prompt for a password.
           `passwordless`: sudo works. `password_required`: any sudo command
@@ -4329,7 +4470,7 @@ def run_repl(provider: Provider) -> None:
     def audit(action: str, command: str, *, explanation: str = "",
               edited: str | None = None, returncode: int | None = None,
               truncated: bool | None = None, reason: str | None = None,
-              note: str | None = None,
+              note: str | None = None, timeout: int | None = None,
               stdout: str | None = None, stderr: str | None = None) -> None:
         """Stamp the current host/provider/model onto a record and append it to
         the audit log. Reads provider/facts live, so a mid-session /provider,
@@ -4355,8 +4496,10 @@ def run_repl(provider: Provider) -> None:
             rec["truncated"] = truncated
         if reason is not None:
             rec["reason"] = reason
-        if note is not None:
+        if note:
             rec["note"] = note
+        if timeout is not None and timeout != COMMAND_TIMEOUT:
+            rec["timeout_seconds"] = timeout
         if _audit_body:
             if stdout is not None:
                 rec["stdout"] = stdout[:OUTPUT_MAX_CHARS]
@@ -4787,7 +4930,8 @@ def run_repl(provider: Provider) -> None:
                     audit("deny", cmd, explanation=why, reason=deny)
                     continue
 
-                action, edited = prompt_approval(cmd, why, auto_approve)
+                limit = parse_timeout(tc.arguments)
+                action, edited = prompt_approval(cmd, why, auto_approve, limit)
                 if action == "stop":
                     # Stop before running any remaining tools in this turn.
                     audit("abort", cmd, explanation=why)
@@ -4815,14 +4959,21 @@ def run_repl(provider: Provider) -> None:
 
                 try:
                     with Activity("running"):
-                        result = execute(to_run)
-                except KeyboardInterrupt:
-                    # execute() has already stopped the process group.
-                    # Record the interrupt before rolling back the conversation.
-                    print(fail("\n[interrupted — command cancelled]"))
+                        result = execute(to_run, limit)
+                except KeyboardInterrupt as e:
+                    # execute() has already stopped what it could. Record the
+                    # interrupt before rolling back the conversation.
+                    left = survivor_note(getattr(e, "survivors", []))
+                    if left:
+                        print(fail("\n[interrupted — command only partly "
+                                   "stopped]"))
+                        print(warn(left))
+                    else:
+                        print(fail("\n[interrupted — command cancelled]"))
                     audit("edit" if edited else "run", cmd,
-                          explanation=why, edited=edited,
-                          note="interrupted (workflow stopped)")
+                          explanation=why, edited=edited, timeout=limit,
+                          note="interrupted (workflow stopped)"
+                               + (f"; {left}" if left else ""))
                     stop_turn = True
                     break
                 exit_str = f"[exit={result.returncode}]"
@@ -4838,7 +4989,8 @@ def run_repl(provider: Provider) -> None:
                 results.append((tc.id, payload))
                 audit("edit" if edited else "run", cmd, explanation=why,
                       edited=edited, returncode=result.returncode,
-                      truncated=result.truncated,
+                      truncated=result.truncated, timeout=limit,
+                      note=survivor_note(result.survivors),
                       stdout=result.stdout, stderr=result.stderr)
 
             if stop_turn:
@@ -5098,7 +5250,7 @@ def init_config() -> list[str]:
     reported and ignored, never fatal.
     """
     global DEFAULT_OPENAI_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_DEEPSEEK_MODEL
-    global COMMAND_TIMEOUT, ANTHROPIC_THINKING_DEFAULT
+    global COMMAND_TIMEOUT, COMMAND_TIMEOUT_MAX, ANTHROPIC_THINKING_DEFAULT
     global ANTHROPIC_THINKING_EFFORT_DEFAULT, ANTHROPIC_THINKING_BUDGET
     global ANTHROPIC_THINKING_MAX_TOKENS, SHOW_DISCLAIMER, SHOW_PROGRESS
     global RUNTIME_TOP_PROCESSES, UPDATE_CHECK
@@ -5123,6 +5275,8 @@ def init_config() -> list[str]:
     })
 
     COMMAND_TIMEOUT = take(_env_int("SYS_COMMAND_TIMEOUT", COMMAND_TIMEOUT))
+    COMMAND_TIMEOUT_MAX = take(
+        _env_int("SYS_COMMAND_TIMEOUT_MAX", COMMAND_TIMEOUT_MAX))
     ANTHROPIC_THINKING_DEFAULT = take(
         _env_flag("SYS_THINKING", ANTHROPIC_THINKING_DEFAULT))
     ANTHROPIC_THINKING_EFFORT_DEFAULT = take(

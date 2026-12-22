@@ -24,8 +24,8 @@ identically to shell-exported ones. A malformed value (a non-numeric timeout,
 an unknown effort grade) is reported as a `[config]` warning at startup and
 the current value (normally the built-in default) is kept, rather than aborting
 startup. That warn-and-continue handling covers the numeric settings
-(`SYS_COMMAND_TIMEOUT`, `SYS_THINKING_BUDGET`, `SYS_THINKING_MAX_TOKENS`,
-`SYS_TOP_PROCESSES`), the on/off switches (`SYS_THINKING`, `SYS_DISCLAIMER`,
+(`SYS_COMMAND_TIMEOUT`, `SYS_COMMAND_TIMEOUT_MAX`, `SYS_THINKING_BUDGET`,
+`SYS_THINKING_MAX_TOKENS`, `SYS_TOP_PROCESSES`), the on/off switches (`SYS_THINKING`, `SYS_DISCLAIMER`,
 `SYS_PROGRESS`, `SYS_UPDATE_CHECK`), and `SYS_THINKING_EFFORT`.
 
 Two settings behave differently. `SYS_PROVIDER` is validated separately and
@@ -82,7 +82,8 @@ SYS_DEEPSEEK_MODEL=deepseek-flash
 | `SYS_THINKING_EFFORT` | Thinking depth: `low`/`medium`/`high`/`xhigh`/`max` (DeepSeek rounds up to `low`/`high`/`max`) | `high` |
 | `SYS_THINKING_MAX_TOKENS` | Output-token cap on thinking turns (Anthropic only) | `32000` |
 | `SYS_THINKING_BUDGET` | Thinking budget for legacy Anthropic models only (Haiku 4.5) | `4000` |
-| `SYS_COMMAND_TIMEOUT` | Per-command wall-clock timeout, seconds | `120` |
+| `SYS_COMMAND_TIMEOUT` | Default per-command wall-clock timeout, seconds | `120` |
+| `SYS_COMMAND_TIMEOUT_MAX` | Longest timeout the model may request for one command, seconds ([details](technical-reference.md#safety-model)) | `3600` |
 | `SYS_TOP_PROCESSES` | Top-N processes (by RSS) in the runtime snapshot | `10` |
 | `SYS_AUDIT_LOG` | Audit-log path, or `off`/empty to disable | `~/.config/sys_agent/audit.log` |
 | `SYS_AUDIT_BODY` | Also log command stdout/stderr in the audit log (capped) | `off` |

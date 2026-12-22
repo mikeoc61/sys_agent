@@ -247,7 +247,7 @@ import inspect
 _loop_src = inspect.getsource(S.run_repl)
 # The edited command must be passed through is_denied before execute().
 _edit_idx = _loop_src.find("to_run = edited or cmd")
-_exec_idx = _loop_src.find("execute(to_run)")
+_exec_idx = _loop_src.find("execute(to_run")
 ok_recheck = (_edit_idx != -1 and _exec_idx != -1
               and "is_denied(to_run)" in _loop_src[_edit_idx:_exec_idx])
 ok_deny = ok_deny and ok_recheck
@@ -878,9 +878,9 @@ def _fake_input(prompt):
         return next(_REPL_INPUT)
     except StopIteration:
         raise EOFError
-def _fake_approval(cmd, why, auto):
+def _fake_approval(cmd, why, auto, timeout=None):
     _approved.append(cmd); return "run", None
-def _fake_execute(cmd):
+def _fake_execute(cmd, timeout=None):
     _ran.append(cmd)
     return S.CmdResult(cmd, 0, "(execution stubbed by test)", "")
 _saved = (S.gather_host_facts, S.build_system_prompt, S.colored_input,
@@ -1470,7 +1470,7 @@ ok_vis = (_n == 3 and "\x1b" not in _vis and "\r" not in _vis
           and S.visible("cat <<EOF\n\tx\nEOF") == ("cat <<EOF\n\tx\nEOF", 0)
           and "\n" not in _why_vis)
 
-def _approve(cmd, why, auto, answers):
+def _approve(cmd, why, auto, answers, timeout=None):
     """prompt_approval with scripted answers -> (result, output, prompts)."""
     _asked = []
     def _fake_input(prompt):
@@ -1481,7 +1481,7 @@ def _approve(cmd, why, auto, answers):
     _buf = _io.StringIO()
     try:
         with _ctx.redirect_stdout(_buf):
-            _res = S.prompt_approval(cmd, why, auto)
+            _res = S.prompt_approval(cmd, why, auto, timeout)
     finally:
         S.input_no_history, S._color_enabled = _saved_in, _saved_color
     return _res, _buf.getvalue(), _asked
@@ -1649,6 +1649,150 @@ ok_cs_cancel = ("[consult cancelled; in-flight requests abandoned]" in _o6
 print(f"[consult-run] Ctrl-C stops before any output: "
       f"{'OK' if ok_cs_cancel else 'FAIL'}")
 if not ok_cs_cancel: fails.append("consult-cancel")
+
+# 26) time limits, stop reporting, and the command shell. One fixed 120s limit
+#     killed `apt-get full-upgrade` partway through on the Pi; the timeout also
+#     threw away the command's stderr and claimed a stop even when root-owned
+#     children were still running. Commands ran in /bin/sh while the model was
+#     told the login shell, so under dash `{60..62}` stayed literal, exit 0.
+_D, _M = S.COMMAND_TIMEOUT, max(S.COMMAND_TIMEOUT, S.COMMAND_TIMEOUT_MAX)
+_limit_cases = [
+    ({}, _D), ({"timeout_seconds": None}, _D), ({"timeout_seconds": 900}, 900),
+    ({"timeout_seconds": "900"}, 900), ({"timeout_seconds": 5.9}, 5),
+    ({"timeout_seconds": 10 ** 9}, _M), ({"timeout_seconds": 0}, _D),
+    ({"timeout_seconds": -5}, _D), ({"timeout_seconds": True}, _D),
+    ({"timeout_seconds": float("nan")}, _D),
+    ({"timeout_seconds": float("inf")}, _D),
+    ({"timeout_seconds": [1]}, _D), ({"timeout_seconds": "soon"}, _D),
+    ([1], _D), (None, _D),
+]
+ok_limit = all(S.parse_timeout(a) == want for a, want in _limit_cases)
+ok_limit = (ok_limit and "timeout_seconds" in S.TOOL_PARAMETERS["properties"]
+            and "timeout_seconds" not in S.TOOL_PARAMETERS["required"])
+_, _shown_long, _ = _approve("apt-get upgrade -y", "x", False, ["n"], 1800)
+_, _shown_def, _ = _approve("df -h", "x", False, ["n"], _D)
+ok_limit = (ok_limit and f"TIMEOUT:  1800s (default {_D}s)" in _shown_long
+            and "TIMEOUT" not in _shown_def)
+_prompt = S.build_system_prompt({})
+ok_limit = (ok_limit and f"stopped after {_D} seconds" in _prompt
+            and f"(at most {_M})" in _prompt and "STILL RUNNING" in _prompt)
+print(f"[limit] timeout_seconds validated, capped, shown, explained: "
+      f"{'OK' if ok_limit else 'FAIL'}")
+if not ok_limit: fails.append("time-limit")
+
+# A real, harmless command: the per-call limit applies and stderr survives.
+_t0 = S.time.monotonic()
+_r = S.execute("echo out; echo important >&2; sleep 20", 1)
+ok_stop = (_r.returncode == 124 and _r.stdout == "out\n"
+           and _r.stderr == "important\nTIMEOUT after 1s"
+           and _r.survivors == [] and S.time.monotonic() - _t0 < 8)
+print(f"[limit] timed-out command keeps its stderr: "
+      f"{'OK' if ok_stop else f'FAIL {_r!r}'}")
+if not ok_stop: fails.append("timeout-stderr")
+
+# Survivors: a group we may not signal, listed by ps with a zombie and an
+# unrelated group beside it. The real root-owned case is in test_hardware.py.
+def _survivors(killpg_error, listing):
+    _saved_s = S.os.killpg, S._probe, S._SURVIVOR_SETTLE
+    def _killpg(pgid, sig):
+        if killpg_error: raise killpg_error
+    S.os.killpg, S._probe = _killpg, lambda argv, timeout=5: listing
+    S._SURVIVOR_SETTLE = 0
+    try:
+        return S._group_survivors(500)
+    finally:
+        S.os.killpg, S._probe, S._SURVIVOR_SETTLE = _saved_s
+_ps = ("  500   500 Z    pi   [sudo] <defunct>\n"
+       "  501   500 S    root dpkg --configure\x1b[2K -a\n"
+       "  900   900 S    root /usr/sbin/cron -f\n")
+_left = _survivors(PermissionError(), _ps)
+ok_surv = (_left == ["501 root dpkg --configure\\x1b[2K -a"]
+           and _survivors(ProcessLookupError(), _ps) == []
+           and _survivors(None, _ps.splitlines()[0]) == []     # zombie only
+           and _survivors(PermissionError(), None) == ["process group 500"]
+           and S.survivor_note([]) == ""
+           and "501 root dpkg" in S.survivor_note(_left)
+           and "and 2 more" in S.survivor_note(["1 root x"] * 7))
+print(f"[limit] processes that outlive a stop are named: "
+      f"{'OK' if ok_surv else f'FAIL {_left!r}'}")
+if not ok_surv: fails.append("survivors")
+
+# Through the real REPL loop: the requested limit reaches the approval prompt
+# and execute(); a Ctrl-C that left something running says so, on screen and
+# in the audit log. execute() stays stubbed (NO-SPAWN).
+_calls26, _asked26 = [], []
+def _exec26(cmd, timeout=None):
+    _calls26.append((cmd, timeout))
+    if cmd == "sudo apt-get upgrade -y":
+        raise S.CommandInterrupted(["501 root dpkg --configure -a"])
+    return S.CmdResult(cmd, 0, "stubbed", "")
+def _approval26(cmd, why, auto, timeout=None):
+    _asked26.append(timeout); return "run", None
+def _tc26(cmd, tid, **extra):
+    return S.ToolCall(tid, S.TOOL_NAME, {"command": cmd, "explanation": "x", **extra})
+_script26 = [_turn("", [_tc26("uptime", "a1")]),
+             _turn("", [_tc26("sudo apt-get upgrade -y", "a2", timeout_seconds=1800)])]
+_n26 = [0]
+def _chat26(messages, system, thinking=False, effort="high"):
+    _n26[0] += 1
+    return _script26[_n26[0] - 1]
+_in26 = iter(["upgrade it"])
+def _input26(prompt):
+    try: return next(_in26)
+    except StopIteration: raise EOFError
+_names26 = ("gather_host_facts", "build_system_prompt", "colored_input",
+            "prompt_approval", "execute", "SHOW_DISCLAIMER", "SHOW_PROGRESS",
+            "_audit_path")
+_saved26 = {n: getattr(S, n) for n in _names26}
+_log26 = tempfile.NamedTemporaryFile("r", suffix=".log", delete=False)
+_buf26 = io.StringIO()
+try:
+    S.gather_host_facts = lambda: {"node": "t", "system": "T", "machine": "m"}
+    S.build_system_prompt = lambda facts: SYS
+    S.colored_input, S.prompt_approval, S.execute = _input26, _approval26, _exec26
+    S.SHOW_DISCLAIMER = S.SHOW_PROGRESS = False
+    S._audit_path = _log26.name
+    _rp26 = _mk(S.OpenAIProvider, "openai", "gpt-5.4-mini")
+    _rp26.chat = _chat26
+    with contextlib.redirect_stdout(_buf26):
+        S.run_repl(_rp26)
+finally:
+    for _k, _v in _saved26.items(): setattr(S, _k, _v)
+_recs26 = [json.loads(line) for line in open(_log26.name)]
+os.unlink(_log26.name)
+ok_flow = (_asked26 == [_D, 1800]
+           and _calls26 == [("uptime", _D), ("sudo apt-get upgrade -y", 1800)]
+           and "only partly stopped" in _buf26.getvalue()
+           and "501 root dpkg" in _buf26.getvalue()
+           and len(_recs26) == 2
+           and "timeout_seconds" not in _recs26[0] and "note" not in _recs26[0]
+           and _recs26[1]["timeout_seconds"] == 1800
+           and "501 root dpkg" in _recs26[1]["note"])
+print(f"[limit] requested limit and surviving processes flow through the REPL: "
+      f"{'OK' if ok_flow else f'FAIL {_calls26} {_recs26}'}")
+if not ok_flow: fails.append("limit-flow")
+
+# The shell commands get is the one the model is told about.
+_which = S.shutil.which
+try:
+    S.shutil.which = lambda name, *a, **k: None if name == "bash" else _which(name, *a, **k)
+    # macOS /bin/sh is bash 3.2, so the fact may carry a version there.
+    ok_shell = (S._command_shell() == "/bin/sh"
+                and S._command_shell_fact().startswith("/bin/sh"))
+finally:
+    S.shutil.which = _which
+if _which("bash"):
+    _r = S.execute('echo a{1..3}; [[ x == x ]] && echo "${BASH_VERSION:+bash}"; '
+                   'set -o pipefail; false | true')
+    ok_shell = (ok_shell and _r.stdout == "a1 a2 a3\nbash\n" and _r.returncode == 1
+                and S._command_shell_fact().startswith(_which("bash") + " (bash "))
+ok_shell = (ok_shell and "`command_shell`" in _prompt
+            and S.is_denied("cat x &>/dev/sda") is not None   # bash's >&file form
+            and S.is_denied("make &>/dev/null") is None)
+print(f"[shell] commands run in the shell the facts name: "
+      f"{'OK' if ok_shell else f'FAIL {_r!r}'}")
+if not ok_shell: fails.append("command-shell")
+
 print()
 print("RESULT:", "ALL PASS" if not fails else f"FAILURES: {fails}")
 sys.exit(1 if fails else 0)

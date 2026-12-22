@@ -222,6 +222,18 @@ away. `swap_gb` rounds out the memory picture: a value of `0` means no swap is
 configured, so on a low-RAM host memory pressure ends in OOM-kills rather than
 swapping — context the model weighs when diagnosing killed processes.
 
+## Command shell
+
+Commands run in `bash` when it is on `PATH`, otherwise in `/bin/sh`. The facts
+report it as `command_shell` with its version, for example
+`/usr/bin/bash (bash 5.2.15(1)-release)`. Your own shell is listed separately
+as `login_shell`; it is not used to run commands.
+
+Models write bash. On Debian `/bin/sh` is dash, where some bash syntax fails
+with an error and some does not: `192.168.7.{60..62}` stays literal and exits
+0, so a scan over it checks nothing. The version is included because macOS
+ships bash 3.2, which has no associative arrays or `mapfile`.
+
 ## Sudo availability
 
 Each approved command runs in a new session with no terminal, so sudo cannot
@@ -380,14 +392,29 @@ Execution controls:
    is actually spawned is always what was matched — an edit cannot walk a
    denied pattern past the gate. See `is_denied()` and the `_DENY_*` /
    `_FORKBOMB_RE` tables in `sys_agent.py`.
-3. **Command timeout** (120s wall-clock per command, configurable via
-   `SYS_COMMAND_TIMEOUT`). Prevents runaway model loops from hanging the REPL
-   on a single command. On timeout — and on Ctrl-C — the command's entire
+3. **Command timeout** (120s wall-clock per command by default, configurable
+   via `SYS_COMMAND_TIMEOUT`). Prevents runaway model loops from hanging the
+   REPL on a single command. The model can request a different limit for one
+   command, such as a package upgrade, with the optional `timeout_seconds`
+   argument. A request is capped at `SYS_COMMAND_TIMEOUT_MAX` (3600s), or at
+   the default if you set that higher, and the approval prompt shows it as a
+   `TIMEOUT:` line. An unusable value falls back to the default. On timeout — and on Ctrl-C — the command's entire
    process group is signalled, not just the shell: SIGTERM first, then SIGKILL
    for anything still in the group after a grace period. A descendant that
    ignores SIGTERM (or outlives the shell that spawned it) is still cleaned
    up while it remains in that process group. Descendants that create a separate
    session or group are outside this cleanup mechanism.
+
+   Root-owned processes are a second limit. `sudo` passes SIGTERM to the
+   command it started but not to that command's children, and sys_agent may not
+   signal them, so stopping `sudo apt-get` can leave `dpkg` running. After
+   every stop the process group is checked with `ps`, and anything left is
+   named with its pid: in the result the model reads, on screen after Ctrl-C,
+   and in the audit log. It is not killed with `sudo kill`, because letting
+   `dpkg` finish is safer than cutting it off. The model is told that exit
+   `124` does not mean nothing changed, and to check on those processes rather
+   than rerun the command. A stopped command also keeps the stderr it wrote
+   before the stop.
 4. **No terminal input, bounded output.** A command's stdin is `/dev/null`,
    so one that asks a question (`apt-get` without `-y`, `rm -i`) fails at once
    instead of waiting unseen for keystrokes until the timeout. Captured output
@@ -459,7 +486,8 @@ On by default. Each `run_command` the model proposes appends one JSON line to
 | `returncode` | run/edit | process exit code (`124` = timeout, `125` = output limit) |
 | `truncated` | run/edit | whether output to the model was clipped to `OUTPUT_MAX_CHARS` (head and tail kept) |
 | `reason` | `action=deny` | which hard-deny rule matched (on the proposed command, or on your edit) |
-| `note` | as needed | e.g. `interrupted (workflow stopped)` |
+| `timeout_seconds` | run/edit | the time limit, only when it differs from the default |
+| `note` | as needed | e.g. `interrupted (workflow stopped)`, or the processes still running after a stop |
 | `stdout` / `stderr` | only with `SYS_AUDIT_BODY=on` | command output, capped at `OUTPUT_MAX_CHARS` |
 
 `abort` records a workflow stopped at the approval prompt (`q` / Ctrl-C)

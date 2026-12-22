@@ -97,6 +97,14 @@ out of the README; link to the page that owns it.
   400s on it). Probe a new model with `minimal` to read its list, then
   `tools/live_probe.py oai_*`.
 
+- **Commands run in bash** (`_command_shell()`, `/bin/sh` only where bash is
+  missing), and the `command_shell` fact names it. Keep the two together: the
+  model was once told the login shell while dash ran its commands.
+- **A stop is a report, not a guarantee.** `_terminate_group` cannot signal
+  root-owned children of `sudo`; `_group_survivors` names them in the result,
+  on Ctrl-C (`CommandInterrupted`), and in the audit log. Never report a clean
+  stop without that check, and do not escalate to `sudo kill`.
+
 ## Startup facts (host priors)
 Three-filter rule — reject an addition if it is (1) already collected,
 (2) privacy/security-excluded, or (3) volatile/live (belongs in a command, not a

@@ -244,7 +244,7 @@ S.init_audit()
 # execute() here: it is what bounds every REPL check to zero execution, and a
 # mutation run deliberately removes the guard that would otherwise stop a
 # destructive command from reaching this point.
-def _record(cmd):
+def _record(cmd, timeout=None):
     with open("@SPAWN@", "a") as fh:
         fh.write(cmd + chr(10))
     return S.CmdResult(cmd, 0, "(execution stubbed by test_hardware)", "")
@@ -569,6 +569,29 @@ def check_readline() -> None:
     report("readline", ok, f"({probe.stdout.strip()})")
 
 
+def check_sudo_survivor() -> None:
+    """Stopping `sudo <parent>` can leave the parent's root-owned child running:
+    sudo passes SIGTERM only to the command it started, and we may not signal
+    root. That is `sudo apt-get` with dpkg under it. Either outcome is fine
+    (the child stopped, or it runs on), but the result must say which. Uses a
+    sleep that ends by itself, so nothing is left behind; its length carries
+    our pid so two harness runs at once do not see each other's."""
+    if S._sudo_mode() != "passwordless":
+        report("sudo-survivor", True, "(skipped: needs passwordless sudo)")
+        return
+    nap = f"sleep 12.{os.getpid()}"
+    result = S.execute(f"echo early >&2; sudo sh -c '{nap}; true'", 2)
+    listing = subprocess.run(["ps", "-axww", "-o", "pid=,args="],
+                             capture_output=True, text=True).stdout
+    running = {line.split()[0] for line in listing.splitlines()
+               if line.split(None, 1)[1:] == [nap]}
+    named = {entry.split()[0] for entry in result.survivors}
+    ok = (result.returncode == 124 and result.stderr.startswith("early\n")
+          and running <= named and ("STILL RUNNING" in result.stderr) == bool(named))
+    report("sudo-survivor", ok, f"(running={sorted(running)}, "
+                                f"reported={result.survivors})")
+
+
 def check_sudo_probe() -> None:
     """The startup `sudo` fact must predict what an approved sudo command
     actually gets. Runs a plain `sudo true` (the shape a model proposes, no
@@ -612,6 +635,7 @@ def main() -> int:
     check_readline()
     check_backspace_echo()
     check_sudo_probe()
+    check_sudo_survivor()
     print()
     print("RESULT:", "ALL PASS" if not fails else f"FAILURES: {fails}")
     return 1 if fails else 0
