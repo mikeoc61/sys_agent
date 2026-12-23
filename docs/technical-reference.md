@@ -651,7 +651,9 @@ Changing `/thinking` or `/effort` mid-conversation also re-writes it once.
 because that transcript is sent only once.
 
 With `/tokens on`, the per-turn line shows `in` (uncached), `cache(r=… w=…)`
-(read and written), and a session input total that counts all three. OpenAI
+(read and written), and a session input total that counts all three. DeepSeek is
+the exception: its cache hits are not split out, so its `in` is the whole prompt
+and no `cache` part is shown. OpenAI
 and DeepSeek cache on their own; sys_agent sends them no cache settings. For
 OpenAI the position of the system prompt still matters: GPT-6.2 never caches the
 `instructions` field, so sys_agent sends the prompt as a developer message

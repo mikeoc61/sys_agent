@@ -2904,7 +2904,10 @@ class Usage:
 
     @property
     def context_tokens(self) -> int:
-        # Providers split out cache counts before constructing Usage.
+        # Anthropic reports cached tokens separately, and OpenAIProvider
+        # subtracts them from its input total. DeepSeek's input_tokens still
+        # include cache hits and its cache fields stay zero, so the sum
+        # counts each token once for all three.
         return self.input_tokens + self.cache_read + self.cache_write
 
 

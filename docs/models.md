@@ -130,22 +130,28 @@ checks. It misread a historical throttling flag once and chose the wrong
 report twice when checking replication freshness. The other four models
 passed 16/16 in that replay.
 
-### Sol fault diagnosis with cache accounting
+### Sol fault drills with cache accounting
 
 On 2026-12-23, both Sol models ran eight fault drills twice in the Pi CLI
-with the developer-message fix and `/tokens on`. Each prompt combined a
-synthetic incident with live read-only checks. The incidents covered memory
+with `/tokens on`. The CLI was a temporary copy of revision `e8c647f`, which has
+the developer-message fix, plus the cache accounting later committed in
+`8523f44`. Each prompt described a synthetic incident, symptoms included, and
+asked for live read-only checks on the healthy Pi. The incidents covered memory
 pressure, undervoltage, inode exhaustion, stale Bitcoin sync, a service
 restart loop, container health, package removals and rising NVMe errors.
 Each task started with `/reset`. The second pass reversed the order.
 With `/thinking off`, Sol used `none` and 6.2 Sol used `low`.
 
-| Model | Correct diagnoses | Median | API calls | Input read from cache | Cost for 16 drills |
+| Model | Checks passed | Median | API calls | Input read from cache | Cost for 16 drills |
 |---|---:|---:|---:|---:|---:|
-| `gpt-6-sol` | 16/16 | 4.79 s | 44 | 95.58% | $0.1229 |
+| `gpt-6-sol` | 15/16 | 4.79 s | 44 | 95.58% | $0.1229 |
 | `gpt-6.2-sol` | 16/16 | 5.92 s | 41 | 95.30% | $0.0927 |
 
-Both models distinguished the incident from the live readings. Each ran
+The drills test how a model explains evidence it is given, not whether it finds
+a fault. Luna was not included. Both models kept the incident apart from the
+live readings. The one miss was Sol's second NVMe drill: it dismissed the rise
+from 2 to 12 media errors as "not evidence about this Pi" and never called it a
+concern (first scored as a pass, corrected on review). Each model ran
 28 commands from an approved menu, including two SMART permission failures
 and their successful retries. Neither session timed out. The test did not
 measure unrestricted command selection or repairs.

@@ -1586,7 +1586,9 @@ def _cs_make(name, model=None):
             raise RuntimeError("deepseek exploded")
         return S.ChatTurn(text="", tool_calls=[_cs_turn("df -h", "a1")],
                           raw_message={}, usage=S.Usage(input_tokens=10,
-                                                        output_tokens=5))
+                                                        output_tokens=5,
+                                                        cache_read=200,
+                                                        cache_write=3000))
     p.chat = chat
     return p
 def _cs_run(args, names=("openai", "anthropic", "deepseek"),
@@ -1623,7 +1625,7 @@ ok_run = (
     and "[matches reference]" in _o1
     and "deepseek exploded" in _o1 and "[error]" in _o1
     and _o1.index("anthropic") < _o1.index("deepseek exploded")
-    and "consult cost (separate from session): in=10 out=5" in _o1
+    and "consult cost (separate from session): in=3210 out=5" in _o1   # cached incl.
     and "[--fresh" not in _o1
     and {c[0] for c in _c1} == {"anthropic", "deepseek"}
     and all(c[2] is True and c[3] == "max" and c[4] is False for c in _c1)
@@ -1943,14 +1945,18 @@ for _probe, _effort in (("oai_luna_off", "none"), ("oai_sol62_off", "low")):
 # 29) /info's context_used_last_call in a real REPL: 0 before any call (it
 #     once showed the whole window as used), the real count after one, and
 #     the count without a percentage when the model's window is unknown.
-_i29 = iter(["/info", "/tokens on", "hello", "/info", "/model gpt-9-nova", "/info"])
+_i29 = iter(["/info", "/tokens on", "first", "hello", "/info", "/model gpt-9-nova", "/info"])
 def _in29(prompt: str) -> str:
     try: return next(_i29)
     except StopIteration: raise EOFError
 _p29 = _mk(S.OpenAIProvider, "openai", "gpt-6-luna")
+# The first call caches nothing: OpenAI's zeros must show, since a silent
+# absence is how gpt-6.2-sol's missing cache went unseen.
+_u29 = iter([S.Usage(input_tokens=700, output_tokens=2),
+             S.Usage(input_tokens=500, output_tokens=2,
+                     cache_read=9000, cache_write=1000)])
 _p29.chat = lambda *a, **k: S.ChatTurn(
-    text="hi", tool_calls=[], usage=S.Usage(input_tokens=500, output_tokens=2,
-                                          cache_read=9000, cache_write=1000),
+    text="hi", tool_calls=[], usage=next(_u29),
     raw_message=[{"type": "message", "role": "assistant",
                   "content": [{"type": "output_text", "text": "hi"}]}])
 _saved29 = (S.gather_host_facts, S.build_system_prompt, S.colored_input,
@@ -1970,7 +1976,8 @@ import re as _re29
 _got29 = _re29.findall(r'"context_used_last_call": "([^"]*)"', _b29.getvalue())
 ok_info = (_got29 == ["0/1050000 (0.0%)", "10500/1050000 (1.0%)",
                       "10500 (window unknown)"]
-           and "in=500 out=2 cache(r=9000 w=1000)  session: in=10500 out=2" in _b29.getvalue())
+           and "in=700 out=2 cache(r=0 w=0)  session: in=700 out=2" in _b29.getvalue()
+           and "in=500 out=2 cache(r=9000 w=1000)  session: in=11200 out=4" in _b29.getvalue())
 print(f"[info] context use before a call, after one, and with no known window: "
       f"{'OK' if ok_info else f'FAIL {_got29}'}")
 if not ok_info: fails.append("info-context")
