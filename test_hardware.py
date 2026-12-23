@@ -592,6 +592,27 @@ def check_sudo_survivor() -> None:
                                 f"reported={result.survivors})")
 
 
+def check_session_via() -> None:
+    """The `session_via` fact on the real process table. When this harness is
+    run over ssh it must say so with the SSH_* variables and without them, the
+    way `sudo sys_agent` starts."""
+    code = (f"import sys; sys.path.insert(0, {HERE!r}); import sys_agent as S; "
+            "print(S._session_via())")
+    bare = {k: v for k, v in os.environ.items() if not k.startswith("SSH_")}
+    full_out, bare_out = (
+        subprocess.run([sys.executable, "-c", code], env=env,
+                       capture_output=True, text=True).stdout.strip()
+        for env in (dict(os.environ), bare))
+    over_ssh = any(k in os.environ for k in ("SSH_CONNECTION", "SSH_CLIENT"))
+    muxed = "TMUX" in os.environ or "STY" in os.environ
+    if over_ssh:
+        ok = full_out == "ssh" and bare_out in (("ssh", "unknown") if muxed else ("ssh",))
+    else:
+        ok = full_out == bare_out and full_out in ("ssh", "local", "unknown")
+    report("session-via", ok, f"(over_ssh={over_ssh}, fact={full_out}, "
+                              f"without SSH_*={bare_out})")
+
+
 def check_sudo_probe() -> None:
     """The startup `sudo` fact must predict what an approved sudo command
     actually gets. Runs a plain `sudo true` (the shape a model proposes, no
@@ -634,6 +655,7 @@ def main() -> int:
     check_update_check_exit()
     check_readline()
     check_backspace_echo()
+    check_session_via()
     check_sudo_probe()
     check_sudo_survivor()
     print()

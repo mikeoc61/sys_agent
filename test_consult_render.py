@@ -1877,6 +1877,50 @@ print(f"[stopped] commands already run are told to the model once: "
       f"{'OK' if ok_ran else 'FAIL'}")
 if not ok_ran: fails.append("stopped-work")
 
+
+# 28) configuration-change safety. `session_via` must say "ssh" on either
+#     signal and must not say "local" when it cannot tell: the model reads it
+#     to decide whether a firewall or sshd mistake locks the user out.
+def _via(env, tree):
+    """_session_via() with only `env` set, below the given ancestor commands."""
+    _names = ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY")
+    _old_env, _old_probe = {n: os.environ.pop(n, None) for n in _names}, S._probe
+    _pids = [os.getpid()] + list(range(900001, 900001 + len(tree)))
+    _rows = [f"{p} {q} {c}" for p, q, c in
+             zip(_pids, _pids[1:] + [0], ["python3"] + tree)]
+    # An sshd that is not an ancestor: every host running one has this.
+    _rows.append("800 1 /usr/sbin/sshd")
+    S._probe = lambda argv, timeout=5: None if tree is _NO_PS else "\n".join(_rows)
+    os.environ.update(env)
+    try:
+        return S._session_via()
+    finally:
+        S._probe = _old_probe
+        for n, v in _old_env.items():
+            os.environ.pop(n, None)
+            if v is not None: os.environ[n] = v
+_NO_PS: list = []
+_via_cases = [
+    ({"SSH_CONNECTION": "x"}, ["zsh"], "ssh"),
+    ({}, ["sudo", "bash", "sshd-session", "sshd"], "ssh"),            # sudo strips env
+    ({}, ["zsh", "/usr/libexec/sshd-session", "launchd"], "ssh"),
+    ({"TMUX": "x", "SSH_CONNECTION": "x"}, ["zsh", "tmux: server"], "ssh"),
+    ({"TMUX": "x"}, ["zsh", "tmux: server"], "unknown"),
+    ({"STY": "x"}, ["bash", "screen"], "unknown"),
+    ({}, ["zsh", "login", "/Applications/iTerm.app/x y"], "local"),
+    ({}, _NO_PS, "unknown"),
+]
+_got = [_via(e, t) for e, t, _ in _via_cases]
+ok_via = _got == [w for _, _, w in _via_cases]
+_p28 = " ".join(S.build_system_prompt({"session_via": "ssh"}).split())
+ok_via = ok_via and all(s in _p28 for s in (
+    "`cp -a`", "`sshd -t`", "`visudo -cf`", "`session_via` is `ssh`",
+    "--unit=sys-agent-rollback", "`cp -a BACKUP ORIGINAL",
+    "open a NEW connection"))
+print(f"[session] SSH detected by env or ancestor, never a false 'local': "
+      f"{'OK' if ok_via else f'FAIL {_got}'}")
+if not ok_via: fails.append("session-via")
+
 print()
 print("RESULT:", "ALL PASS" if not fails else f"FAILURES: {fails}")
 sys.exit(1 if fails else 0)

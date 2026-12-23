@@ -2145,6 +2145,33 @@ def _sudo_mode() -> str | None:
     return "passwordless" if proc.returncode == 0 else "password_required"
 
 
+def _session_via() -> str:
+    """How the user reached this session: "ssh", "local", or "unknown".
+
+    Either signal is enough for "ssh". The environment misses `sudo sys_agent`,
+    which strips SSH_*; the ancestor walk misses tmux and screen, whose server
+    is not a child of sshd. Inside those with neither signal it is "unknown",
+    because "local" would tell the model that cutting the network is safe.
+    The peer address is left out: it is not needed and it is private."""
+    if any(os.environ.get(v) for v in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")):
+        return "ssh"
+    parents: dict[str, tuple[str, str]] = {}
+    for line in (_probe(["ps", "-axww", "-o", "pid=,ppid=,comm="]) or "").splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            parents[parts[0]] = (parts[1], parts[2])
+    pid, seen = str(os.getpid()), set()
+    while pid in parents and pid not in seen:
+        seen.add(pid)
+        pid, comm = parents[pid]
+        # sshd, or sshd-session since OpenSSH 9.8; macOS gives the full path.
+        if comm.rsplit("/", 1)[-1].startswith(("sshd", "mosh-server")):
+            return "ssh"
+    if not parents or os.environ.get("TMUX") or os.environ.get("STY"):
+        return "unknown"
+    return "local"
+
+
 def _command_shell() -> str:
     """The shell execute() runs commands in: bash where it exists, else sh.
 
@@ -2229,6 +2256,7 @@ def gather_host_facts() -> dict[str, Any]:
     sudo = _sudo_mode()
     if sudo:
         facts["sudo"] = sudo
+    facts["session_via"] = _session_via()
 
     # Include interface names and types. Leave addresses and link status out.
     interfaces = _gather_network_interfaces()
@@ -4108,6 +4136,45 @@ def build_system_prompt(facts: dict[str, Any]) -> str:
           "do we want…") is a request for analysis — answer in plain text
           with a recommendation and the options, then wait for the user's
           choice before proposing the command.
+        - Editing or adding a configuration file (once the user has asked for
+          the change):
+          1. Back up an existing file first with `cp -a`, to a path you report
+             with the result. Keep the backup out of directories whose files
+             are all loaded (such as nginx `sites-enabled`).
+          2. Check the syntax before any reload or restart: `sshd -t`,
+             `nginx -t`, `nft -c -f`, `findmnt --verify`, `systemd-analyze
+             verify`, or that program's own checker. If it fails, restore the
+             backup and stop. Sudoers is stricter, because a broken file
+             disables sudo itself: write the new content to a temporary file
+             outside `/etc/sudoers.d`, run `visudo -cf` on it, and install it
+             only if that passes.
+          3. Prefer reload to restart, then confirm the change took effect.
+        - Changes that can cut access: sshd, firewall rules, network
+          interfaces or routes, VPNs, SSH keys, the login user. When
+          `session_via` is `ssh` or `unknown`, a mistake locks the user out,
+          so follow these steps in order, as SEPARATE commands:
+          1. Decide exactly which file you will edit or add. Back it up if it
+             already exists.
+          2. Schedule the undo BEFORE the change, even if the change looks
+             safe: `sudo systemd-run --on-active=10min
+             --unit=sys-agent-rollback sh -c '<undo>'`. <undo> must reverse
+             that exact change. Adding a new file (a drop-in): `rm -f NEWFILE
+             && systemctl reload ssh`; restoring the main file would leave
+             the drop-in active. Editing a file: `cp -a BACKUP ORIGINAL &&
+             systemctl reload ssh`. Enabling ufw: `ufw disable`. Without
+             systemd, say that there is no automatic undo and let the user
+             decide.
+          3. Make that change and no other; if the plan changes, replace the
+             timer first. Before enabling a firewall, allow the SSH port
+             in use (`sshd -T` shows it).
+          4. End your reply by asking the user to open a NEW connection while
+             keeping this one, and say when the undo will run.
+          5. Once they confirm, cancel it: `sudo systemctl stop
+             sys-agent-rollback.timer`. If it already ran, say the change was
+             undone.
+          On a `local` session, do the same for network and firewall changes:
+          without the network you cannot send another command.
+          `netplan try` needs a terminal and does not work here.
         - For disk SMART/health: a `device` whose `transport` is `usb` sits
           behind a USB bridge, which masks whether the drive is SATA or NVMe,
           so a bare `smartctl -a /dev/sdX` often fails to auto-detect it. When

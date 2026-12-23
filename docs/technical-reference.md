@@ -268,6 +268,49 @@ system auth log per startup or `/facts refresh`: the `/usr/bin/true` command
 and a root session opening and closing. `test_hardware.py` checks the fact
 against a real `sudo true` run through `execute()`.
 
+## Session and configuration changes
+
+`session_via` says how you reached the session, so the model can judge whether
+a mistake would lock you out:
+
+| Value | Meaning |
+|---|---|
+| `ssh` | an `SSH_*` variable is set, or `sshd` or `mosh-server` is an ancestor process |
+| `local` | neither, outside tmux and screen |
+| `unknown` | inside tmux or screen with no SSH variable, or the process list is unavailable |
+
+Both signals are needed. `sudo sys_agent` strips the variables, and a tmux
+server is not a child of `sshd`. The address you connect from is not collected.
+
+Two system-prompt rules cover changes you have asked for. As with the other
+prompt rules, nothing enforces them in code, so check for these steps at the
+approval prompt.
+
+- **Editing a configuration file:** back it up, check the syntax before
+  reloading (`sshd -t`, `nginx -t`, and so on), restore the backup if the check
+  fails, then confirm the change took effect. Sudoers is edited as a copy and
+  checked with `visudo -cf` before it is installed, because a broken file
+  disables `sudo` itself.
+- **Changes that can cut access** (sshd, firewall, network, SSH keys): say
+  what could be lost and keep the SSH port open. Where possible, schedule an
+  automatic restore with a `systemd-run` timer before the change, and cancel it
+  only after you confirm that a new connection works. This also covers a
+  `local` session, because sys_agent cannot reach its model without a network.
+
+**Read the undo command before you approve it.** It must reverse the same file
+the change touches: `rm -f` for a file being added, or a copy from the backup
+back to the original for a file being edited. Models usually get this right,
+but not always. In simulated SSH changes with the three default models, 1 of
+the 13 runs that made a change scheduled an undo for the wrong file, which
+would have restored nothing.
+
+If you are locked out, wait for the timer. If you are not, and the model did
+not cancel it, stop it yourself:
+
+```sh
+sudo systemctl stop sys-agent-rollback.timer
+```
+
 ## SMART over USB bridges
 
 The injected host facts include a mount-first disk topology under `disks`
