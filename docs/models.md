@@ -20,9 +20,9 @@ Each model has one of three statuses:
 - **Listed:** in `PROVIDER_MODELS`, so `/model` suggests it and switches to it
   silently.
 - **Unlisted:** not in `PROVIDER_MODELS`, but its `CONTEXT_WINDOWS` entry and
-  any thinking or effort table rows are kept. A `SYS_*_MODEL` setting or a
-  `/model` switch still selects it, with an unlisted-model warning, and its
-  context-% and thinking state display correctly.
+  any thinking or effort table rows are kept. A `SYS_*_MODEL` setting still
+  selects it at startup. A direct `/model MODEL_NAME` switch selects it with
+  a warning. Its context-% and thinking state display correctly.
 - **Removed:** no entries at all, because the model no longer works.
 
 ## OpenAI
@@ -43,8 +43,6 @@ output rate is 1.5x.
     mini's. The evidence is three easy read-only prompts, nothing multi-step.
   - On the Responses API it reasons while calling tools (79 reasoning tokens at
     `high`, 2026-11-16).
-- **`gpt-6.1-terra`**: $1/$5, cached input $0.05 (docs, 2026-11-16; knowledge
-  cutoff 2026-06-01). The GPT-6.1 mid tier and the middle pick.
 - **`gpt-6-sol`**: $2/$10. The GPT-6 tier above Luna (GPT-6 had no Terra; in
   GPT-5.6, Sol was the top tier). Not deprecated (deprecations page,
   2026-11-16).
@@ -67,9 +65,51 @@ output rate is 1.5x.
     `oai_sol62_toggle` (high, low, max), `oai_switch62` (to Luna) and
     `oai_rollback62` (reasoning items from the first turn replay after the
     second is rolled back; the third turn's input matches the second's) pass.
-- **`gpt-5.4-mini`**: $0.75/$4.50, 400K context. Default until 2026-11-16, kept
-  listed as the fallback if a newer model falls short. No deprecation entry
-  (2026-11-16).
+
+### Live Raspberry Pi benchmark
+
+On 2026-12-23, five models ran through the unmodified CLI at revision
+`0f88abb` on a Raspberry Pi 5. Each answered eight questions twice, with
+`/reset` between questions and the order reversed on the second pass.
+The sessions ran concurrently with `/thinking off`. Models that require
+reasoning still used it.
+
+| Model | Checks passed | Median time | Timeouts | API calls | Estimated uncached cost for 16 checks |
+|---|---:|---:|---:|---:|---:|
+| `gpt-6-luna` | 16/16 | 3.42 s | 0 | 36 | $0.025 |
+| `gpt-6.1-terra` | 16/16 | 4.38 s | 3 | 34 | $0.234 |
+| `gpt-6-sol` | 16/16 | 3.87 s | 0 | 41 | $0.559 |
+| `gpt-6.2-sol` | 16/16 | 5.11 s | 2 | 42 | $0.582 |
+| `claude-sonnet-5-6` | 16/16 | 3.13 s | 0 | 34 | $0.719 |
+
+Each question offered the same 13 read-only commands. Only exact matches
+relevant to the question were approved. A pass required gathering the
+requested evidence and interpreting the live output correctly. The checks
+covered memory pressure, temperature and throttling, root disk space,
+Bitcoin synchronization and peers, system versus user service status,
+Docker health, a simulated package upgrade and NVMe SMART health. Each
+model ran 26 commands across its completed trials, including two expected
+SMART permission failures followed by successful read-only retries with
+`sudo -n`.
+
+Times include API calls, command approval and execution through the return
+of the CLI prompt. Five attempts hit the test driver's wait limits and were
+retried in new sessions. The cause was undetermined. Times, calls and costs
+include only completed trials. Costs apply standard uncached rates to the
+CLI token totals. Actual bills depend on cache reads, writes and retries.
+
+Luna remains the default for routine checks. It was the fastest OpenAI
+model here and had the lowest estimated cost. The original Sol finished
+without timeouts and had a lower median time than 6.2 Sol. It also lets
+users turn reasoning off. Terra showed no accuracy advantage over Luna
+on these tasks. Mini was outside this comparison.
+
+The command menu limited the test to selecting and interpreting known
+checks. It did not measure unrestricted command generation or complex
+repairs. In a separate replay with synthetic faults, Luna passed 13/16
+checks. It misread a historical throttling flag once and chose the wrong
+report twice when checking replication freshness. The other four models
+passed 16/16 in that replay.
 
 ### Why the Responses API
 
@@ -84,6 +124,12 @@ value (2026-11-16); no model accepts `minimal`.
 
 ### Unlisted
 
+- **`gpt-6.1-terra`**: $1/$5, cached input $0.05 (docs, 2026-11-16, knowledge
+  cutoff 2026-06-01). Moved out of the picker after the
+  [Pi comparison](#live-raspberry-pi-benchmark). Select with `/model gpt-6.1-terra`.
+- **`gpt-5.4-mini`**: $0.75/$4.50, 400K context. Default until 2026-11-16.
+  Kept as a manual fallback via `/model gpt-5.4-mini`. Its highest reasoning
+  effort is `xhigh`.
 - **`gpt-6.1-sol`**: $2/$10. Listed until 2026-11-17, when `gpt-6.2-sol`
   replaced it at the same price. Always reasons (rejects `none`). Its tools
   work only on the Responses API. Not deprecated (2026-11-17).

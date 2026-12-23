@@ -489,8 +489,7 @@ ok_eff = (
     and _k["input"] == [{"role": "user", "content": "hi"}]
     and _mini_max == {"effort": "xhigh", "summary": "auto"}   # clamped, not 400
     and "summary" not in _luna_off["reasoning"]               # off: no summary
-    and _listed == ("gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol",
-                    "gpt-6.2-sol", "gpt-5.4-mini")
+    and _listed == ("gpt-6-luna", "gpt-6-sol", "gpt-6.2-sol")
     and "gpt-4.1-nano" not in S.CONTEXT_WINDOWS
     and all(m in S.CONTEXT_WINDOWS for m in _want_off if m != "gpt-9-nova"))
 print(f"[openai] Responses effort routing (none/low floor, clamp, no field "

@@ -50,7 +50,7 @@ Provider and model selection are no longer startup-only. During a session:
 /provider anthropic
 /provider deepseek
 /model
-/model gpt-5.4-mini
+/model gpt-6-sol
 /model claude-sonnet-5-6
 /model deepseek-flash
 ```
@@ -83,12 +83,17 @@ The OpenAI model list, in order:
 | Model | Price per 1M tokens (in/out) | Role |
 |---|---|---|
 | `gpt-6-luna` | $0.10 / $0.50 | Default since 2026-11-16; lowest cost |
-| `gpt-6.1-terra` | $1 / $5 | Middle option |
-| `gpt-6-sol` | $2 / $10 | Strong option; can turn reasoning off |
-| `gpt-6.2-sol` | $2 / $10 | Newest Sol; always reasons |
-| `gpt-5.4-mini` | $0.75 / $4.50 | Default until 2026-11-16 |
+| `gpt-6-sol` | $2 / $10 | Advanced diagnostics with optional reasoning |
+| `gpt-6.2-sol` | $2 / $10 | Complex investigations with reasoning always on |
 
-[Model notes](models.md) has the prices and test results behind each choice.
+Luna passed all 16 routine checks in the [live Raspberry Pi benchmark](models.md#live-raspberry-pi-benchmark)
+and had the lowest estimated cost. Try Sol when a diagnosis needs more investigation.
+
+To use Terra or Mini, enter `/model gpt-6.1-terra` or `/model gpt-5.4-mini`
+at the main prompt with OpenAI active. The unlisted-model warning is expected.
+You can also set `SYS_OPENAI_MODEL=gpt-6.1-terra` or
+`SYS_OPENAI_MODEL=gpt-5.4-mini` at startup. Both retain their context and
+reasoning settings.
 
 `gpt-6.2-sol` always reasons: it rejects reasoning effort `none`, so with
 `/thinking off` sys_agent sends its lowest grade, `low`, and the state reads

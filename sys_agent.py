@@ -177,10 +177,8 @@ CONTEXT_WINDOWS: dict[str, int] = {
 PROVIDER_MODELS: dict[str, tuple[str, ...]] = {
     "openai": (
         "gpt-6-luna",
-        "gpt-6.1-terra",
         "gpt-6-sol",
         "gpt-6.2-sol",
-        "gpt-5.4-mini",
     ),
     "anthropic": (
         "claude-haiku-5-5",
