@@ -3913,6 +3913,14 @@ def explain_api_error(e: Exception) -> str:
     return s          # fall back to the raw message for anything unrecognized
 
 
+def context_display(used: int, window: int | None) -> str:
+    """Context use for the /tokens line and /info, so the two cannot drift.
+    /info once showed the whole window as used before the first call."""
+    if not window:
+        return f"{used} (window unknown)"
+    return f"{used}/{window} ({100 * used / window:.1f}%)"
+
+
 def unlisted_model_warning(provider_name: str, model: str) -> str:
     """Warning for a prefix-matched model absent from PROVIDER_MODELS.
 
@@ -4570,11 +4578,7 @@ def run_repl(provider: Provider) -> None:
     untold_ran: list[str] = []
 
     def fmt_tokens(u: Usage) -> str:
-        ctx = u.context_tokens
-        ctx_part = (
-            f"{ctx}/{ctx_window} ({100 * ctx / ctx_window:.1f}%)"
-            if ctx_window else f"{ctx} (window unknown)"
-        )
+        ctx_part = context_display(u.context_tokens, ctx_window)
         cache_part = (
             f" cache(r={u.cache_read} w={u.cache_write})"
             if (u.cache_read or u.cache_write) else ""
@@ -4718,12 +4722,6 @@ def run_repl(provider: Provider) -> None:
             print("\n".join(lines))
             continue
         if meta == "/info":
-            ctx_used = last_usage.context_tokens
-            ctx_str = (
-                f"{ctx_used}/{ctx_window} ({100 * ctx_used / ctx_window:.1f}%)"
-                if ctx_window and ctx_used
-                else (str(ctx_window) if ctx_window else "unknown")
-            )
             print(json.dumps({
                 "provider": provider.name,
                 "model": provider.model,
@@ -4735,7 +4733,8 @@ def run_repl(provider: Provider) -> None:
                     "last_call_output_tokens": last_usage.output_tokens,
                     "last_call_cache_read": last_usage.cache_read,
                     "last_call_cache_write": last_usage.cache_write,
-                    "context_used_last_call": ctx_str,
+                    "context_used_last_call": context_display(
+                        last_usage.context_tokens, ctx_window),
                 },
                 "auto_approve": auto_approve,
                 "show_tokens": show_tokens,

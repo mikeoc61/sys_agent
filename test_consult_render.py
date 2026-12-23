@@ -1922,6 +1922,39 @@ print(f"[session] SSH detected by env or ancestor, never a false 'local': "
       f"{'OK' if ok_via else f'FAIL {_got}'}")
 if not ok_via: fails.append("session-via")
 
+# 29) /info's context_used_last_call in a real REPL: 0 before any call (it
+#     once showed the whole window as used), the real count after one, and
+#     the count without a percentage when the model's window is unknown.
+_i29 = iter(["/info", "hello", "/info", "/model gpt-9-nova", "/info"])
+def _in29(prompt: str) -> str:
+    try: return next(_i29)
+    except StopIteration: raise EOFError
+_p29 = _mk(S.OpenAIProvider, "openai", "gpt-6-luna")
+_p29.chat = lambda *a, **k: S.ChatTurn(
+    text="hi", tool_calls=[], usage=S.Usage(input_tokens=10500, output_tokens=2),
+    raw_message=[{"type": "message", "role": "assistant",
+                  "content": [{"type": "output_text", "text": "hi"}]}])
+_saved29 = (S.gather_host_facts, S.build_system_prompt, S.colored_input,
+            S.SHOW_DISCLAIMER, S._audit_path, S._update_check)
+S.gather_host_facts = lambda: {"node": "t", "system": "T", "machine": "m"}
+S.build_system_prompt = lambda facts: SYS
+S.colored_input = _in29
+S.SHOW_DISCLAIMER = False; S._audit_path = None; S._update_check = None
+_b29 = io.StringIO()
+try:
+    with contextlib.redirect_stdout(_b29):
+        S.run_repl(_p29)
+finally:
+    (S.gather_host_facts, S.build_system_prompt, S.colored_input,
+     S.SHOW_DISCLAIMER, S._audit_path, S._update_check) = _saved29
+import re as _re29
+_got29 = _re29.findall(r'"context_used_last_call": "([^"]*)"', _b29.getvalue())
+ok_info = _got29 == ["0/1050000 (0.0%)", "10500/1050000 (1.0%)",
+                     "10500 (window unknown)"]
+print(f"[info] context use before a call, after one, and with no known window: "
+      f"{'OK' if ok_info else f'FAIL {_got29}'}")
+if not ok_info: fails.append("info-context")
+
 print()
 print("RESULT:", "ALL PASS" if not fails else f"FAILURES: {fails}")
 sys.exit(1 if fails else 0)
