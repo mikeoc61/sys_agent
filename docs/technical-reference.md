@@ -622,10 +622,10 @@ Completions message format, and adds DeepSeek's client (base URL + key) and
 thinking path (`reasoning_effort` plus `reasoning_content` preservation).
 `OpenAIProvider` uses the Responses API for every OpenAI model, so one
 provider name always means one message format. That is what lets `/model`
-keep the conversation. The system prompt goes in `instructions`, and requests
-use `store=false`, so OpenAI keeps no conversation state and the whole
-history is re-sent each call, as on the other providers. One assistant turn
-is stored as all of that response's output items (reasoning, message,
+keep the conversation. The system prompt is sent as a developer message at the
+start of each request's input. Requests use `store=false`, so OpenAI keeps no
+conversation state and the whole history is re-sent each call, as on the other
+providers. One assistant turn is stored as all of that response's output items (reasoning, message,
 function calls). The reasoning items come back encrypted and are sent back
 unchanged; leaving them out is not an error, but the model reasons again from
 scratch. The REPL is provider-agnostic.
@@ -652,9 +652,12 @@ because that transcript is sent only once.
 
 With `/tokens on`, the per-turn line shows `in` (uncached), `cache(r=… w=…)`
 (read and written), and a session input total that counts all three. OpenAI
-and DeepSeek cache on their own; sys_agent sends them nothing for it. OpenAI's
-`input_tokens` already includes its cached tokens (3,042 of 3,045 on a repeat
-call, probed 2026-11-16), so no separate cache column is shown for OpenAI.
+and DeepSeek cache on their own; sys_agent sends them no cache settings. For
+OpenAI the position of the system prompt still matters: GPT-6.2 never caches the
+`instructions` field, so sys_agent sends the prompt as a developer message
+instead. OpenAI's `input_tokens` already includes its cached tokens (3,042 of
+3,045 on a repeat call, probed 2026-11-16), so no separate cache column is shown
+for OpenAI.
 
 ### Packaging
 

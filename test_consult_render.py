@@ -57,11 +57,11 @@ for name, p in PROVIDERS.items():
     if not ok: fails.append(f"x-{name}")
 
 # 3) wire invariants the live APIs enforce
-# OpenAI is the Responses API: system prompt in `instructions`, not input;
+# OpenAI is the Responses API: chat() adds the system prompt, not render();
 # function_call items keyed on call_id with string arguments; results as
 # function_call_output on the same call_id.
 oai_wire = S.render(OAI, events, SYS)
-assert not any(m.get("role") == "system" for m in oai_wire), "OpenAI system placement"
+assert not any(m.get("role") in ("system", "developer") for m in oai_wire), "OpenAI system placement"
 fcs = [m for m in oai_wire if m.get("type") == "function_call"]
 assert len(fcs) == 2, fcs
 for m in fcs:
@@ -474,6 +474,7 @@ _want_off = {"gpt-6-luna": "none", "gpt-6.1-terra": "none", "gpt-6-sol": "none",
              "gpt-5.6-luna": "none", "gpt-5.4-mini": "none",
              "gpt-6.1-sol": "low", "gpt-6-astra": "low",
              "gpt-6.2-sol": "low", "gpt-6.2-astra": "low",
+             "gpt-6.3-astra": "low",
              "gpt-4o-mini": None, "gpt-9-nova": None}
 _eff_off = {m: _sent(m).get("reasoning", {}).get("effort") for m in _want_off}
 _k = _sent("gpt-6.1-sol", thinking=True, effort="xhigh")
@@ -484,9 +485,10 @@ ok_eff = (
     _eff_off == _want_off
     and "reasoning" not in _sent("gpt-4o-mini", thinking=True)
     and _k["reasoning"] == {"effort": "xhigh", "summary": "auto"}
-    and _k["instructions"] == SYS and _k["store"] is False
+    and "instructions" not in _k and _k["store"] is False     # uncached on 6.2
     and _k["tools"] == S.RESPONSES_TOOLS and "function" not in _k["tools"][0]
-    and _k["input"] == [{"role": "user", "content": "hi"}]
+    and _k["input"] == [{"role": "developer", "content": SYS},
+                        {"role": "user", "content": "hi"}]
     and _mini_max == {"effort": "xhigh", "summary": "auto"}   # clamped, not 400
     and "summary" not in _luna_off["reasoning"]               # off: no summary
     and _listed == ("gpt-6-luna", "gpt-6-sol", "gpt-6.2-sol")

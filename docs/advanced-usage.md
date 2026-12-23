@@ -87,29 +87,34 @@ The OpenAI model list, in order:
 | `gpt-6.2-sol` | $2 / $10 | Complex investigations with reasoning always on |
 
 Luna passed all 16 routine checks in the [live Raspberry Pi benchmark](models.md#live-raspberry-pi-benchmark)
-and had the lowest estimated cost. Try Sol when a diagnosis needs more investigation.
+and had the lowest estimated cost. The Pi was healthy during that test, so it
+shows that Luna reads normal output correctly, not that it finds faults. In a
+separate test with simulated faults, Luna passed 13 of 16 checks and both Sol
+models passed all 16. Switch to a Sol model when something looks wrong or a
+diagnosis needs more investigation.
 
 To use Terra or Mini, enter `/model gpt-6.1-terra` or `/model gpt-5.4-mini`
-at the main prompt with OpenAI active. The unlisted-model warning is expected.
-You can also set `SYS_OPENAI_MODEL=gpt-6.1-terra` or
-`SYS_OPENAI_MODEL=gpt-5.4-mini` at startup. Both retain their context and
-reasoning settings.
+at the main prompt with OpenAI active. `/model` shows an unlisted-model warning,
+which is expected. You can also set `SYS_OPENAI_MODEL=gpt-6.1-terra` or
+`SYS_OPENAI_MODEL=gpt-5.4-mini` at startup, which shows no warning. Both retain
+their context and reasoning settings.
 
 `gpt-6.2-sol` always reasons: it rejects reasoning effort `none`, so with
 `/thinking off` sys_agent sends its lowest grade, `low`, and the state reads
 `on (always on ...)`.
 
-`gpt-6-astra` and `gpt-6.2-astra` work but are left out of the list. At
-$10/$50 and $8/$40 per million input/output tokens they are in the same tier as
-`claude-fable-5`, which is too expensive for this workload. `/model gpt-6-astra`
-or `SYS_OPENAI_MODEL=gpt-6.2-astra` still selects one, with an unlisted-model
-warning. `gpt-6.1-sol`, listed until 2026-11-17, works the same way. All three
-always reason.
+`gpt-6-astra`, `gpt-6.2-astra`, and `gpt-6.3-astra` work but are left out of the
+list. At $10/$50 (`gpt-6-astra`) and $8/$40 (the other two) per million
+input/output tokens they are in the same tier as `claude-fable-5`, which is too
+expensive for this workload. `/model gpt-6.3-astra` still selects one, with an
+unlisted-model warning, and so does `SYS_OPENAI_MODEL=gpt-6.3-astra`, without
+one. `gpt-6.1-sol`, listed until 2026-11-17, works the same way. All four always
+reason.
 
 `gpt-4o-mini`, `gpt-5.6-luna`, and `gpt-5.6-terra` were removed from the model
 list on 2026-09-23. Each costs the same as or more than a GPT-6 replacement.
 A `SYS_OPENAI_MODEL` setting or `/model` switch that names one of them still
-works, with an unlisted-model warning.
+works; only `/model` shows the unlisted-model warning.
 
 `gpt-4.1-nano` was removed on 2026-11-11. OpenAI shut it down on 2026-10-23,
 so a setting that still names it fails on the first question. Use
@@ -128,8 +133,8 @@ the live tool-loop checks at about one seventh of the cost per session. On
 5.5, Sonnet 5.6 can't turn thinking off. Anthropic requires 30-day data
 retention for Opus 5.6, so prompts and the command output sent with them are
 kept that long; Opus 5.5 has no such requirement. Existing
-`SYS_ANTHROPIC_MODEL` settings that name the older models keep working with the
-same warning. `claude-fable-5-1` ($10/$50) and `claude-fable-5-2` ($8/$40,
+`SYS_ANTHROPIC_MODEL` settings that name the older models keep working, without
+a warning. `claude-fable-5-1` ($10/$50) and `claude-fable-5-2` ($8/$40,
 released 2026-11-09) are recorded but not listed: they are priced for harder
 work than this tool needs. `/model claude-fable-5-2` works, with the
 unlisted-model warning, and is handled as an always-on thinking model.
@@ -353,11 +358,11 @@ which is shown dimmed like other providers' thinking. `gpt-5.4-mini` stops at
 `xhigh`, so `max` is sent as `xhigh` there and `/effort` says so. `/thinking off`
 sends each model's lowest grade: `none` on `gpt-6-luna`, `gpt-6.1-terra`,
 `gpt-6-sol`, `gpt-5.4-mini`, and GPT-5.6, which turns reasoning off; `low` on
-`gpt-6.2-sol`, `gpt-6.1-sol`, and both Astras, which reject `none` and so always
+`gpt-6.2-sol`, `gpt-6.1-sol`, and the Astras, which reject `none` and so always
 reason (the state reads `on (always on ...)`). Every OpenAI model rejects `minimal`.
 `gpt-4o-mini` is not a reasoning model and is sent no reasoning field; its
 state reads `on (inactive: ...)` when the flag is on. The grades each model
-accepts were taken from the API on 2026-11-16 (GPT-6.2 on 2026-11-17). A newer OpenAI model reached
+accepts were taken from the API on 2026-11-16 (GPT-6.2 on 2026-11-17, `gpt-6.3-astra` on 2026-12-23). A newer OpenAI model reached
 through the `gpt-` prefix is sent no reasoning field until it has been
 checked, so it runs at OpenAI's default effort whatever `/thinking` says.
 `/info` reports `thinking_enabled`, `thinking_active`, and `thinking_mode`

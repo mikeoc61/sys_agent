@@ -151,6 +151,7 @@ CONTEXT_WINDOWS: dict[str, int] = {
     "gpt-6.1-terra": 1_050_000,
     "gpt-6.2-astra": 1_050_000,
     "gpt-6.2-sol":   1_050_000,
+    "gpt-6.3-astra": 1_050_000,
     # Anthropic
     "claude-haiku-4-5-20251001": 200_000,
     "claude-haiku-5-5":        1_000_000,
@@ -218,6 +219,7 @@ _OPENAI_REASONING_EFFORTS: dict[str, tuple[str, ...]] = {
     "gpt-6.2-sol":   _OPENAI_EFFORTS_NO_NONE,
     "gpt-6-astra":   _OPENAI_EFFORTS_NO_NONE,
     "gpt-6.2-astra": _OPENAI_EFFORTS_NO_NONE,
+    "gpt-6.3-astra": _OPENAI_EFFORTS_NO_NONE,
 }
 
 # =============================================================================
@@ -3032,8 +3034,15 @@ class OpenAIProvider(Provider):
     {"role": "user", "content": str}; an assistant turn is the response's
     output items verbatim (reasoning, message, function_call), so one turn
     adds SEVERAL items (append_assistant extends); a tool result is a
-    function_call_output keyed on call_id. The system prompt travels as
-    `instructions` on every call, so initial_messages() is empty.
+    function_call_output keyed on call_id. chat() puts the system prompt
+    first in each request as a developer message; it is not kept in
+    `messages`, so initial_messages() is empty.
+
+    Not `instructions`: GPT-6.2 places that field after the input and bills
+    it uncached on every call, so only a conversation past the 1,024-token
+    cache minimum was cached at all. As a developer message, all but a few
+    tokens of the previous request are read back (gpt-6.2-sol, probe
+    2026-12-23). gpt-6-sol caches both forms.
 
     Stateless: store=False, the conversation is resent each call (as on
     every other provider). Reasoning items come back with encrypted_content
@@ -3064,7 +3073,7 @@ class OpenAIProvider(Provider):
         self.name = "openai"
 
     def initial_messages(self, system: str) -> list[dict]:
-        # System prompt goes in `instructions` on each call, not in input.
+        # chat() adds the system prompt to each request (see class docstring).
         return []
 
     def _honors_thinking(self) -> bool:
@@ -3096,8 +3105,7 @@ class OpenAIProvider(Provider):
     ) -> ChatTurn:
         kwargs: dict[str, Any] = dict(
             model=self.model,
-            instructions=system,
-            input=messages,
+            input=[{"role": "developer", "content": system}, *messages],
             tools=RESPONSES_TOOLS,
             tool_choice="auto",
             store=False,

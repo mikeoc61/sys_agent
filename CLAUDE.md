@@ -76,7 +76,8 @@ out of the README; link to the page that owns it.
 - `OpenAIProvider` is the Responses API for EVERY OpenAI model: one wire
   format per provider name, which `/model` (switches in place, keeps
   `messages`) and `normalize()` rely on. Never route some OpenAI models to
-  Chat Completions. `store=False`, system prompt in `instructions`. Reasoning
+  Chat Completions. `store=False`. The system prompt is a developer message at
+  the start of `input`, never `instructions`, which GPT-6.2 never caches. Reasoning
   items replay verbatim (encrypted_content arrives by default); omitting them
   does not 400, it silently re-reasons, so a test, not an error, guards it.
   `ToolCall.id` is the item's `call_id`, not its `id`.

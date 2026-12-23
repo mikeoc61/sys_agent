@@ -52,7 +52,8 @@ Checks:
                    `model` must show the server-routed deepseek-flash.
   oai_luna_off     gpt-6-luna on the Responses API, /thinking off: every
                    request reasoning.effort "none", no summary; system prompt
-                   in `instructions`, never in input.
+                   as the first input item (a developer message), never in
+                   `instructions`; the prompt cache covers the previous request.
   oai_sol61_off    gpt-6.1-sol, /thinking off: effort "low" (it rejects
                    "none"); status reads "on (always on ...)".
   oai_sol61_toggle gpt-6.1-sol on(high) -> off -> on(xhigh) over one history:
@@ -62,6 +63,7 @@ Checks:
                    SAME history: the 6.1-sol reasoning items replay to Luna.
   oai_rollback     gpt-6.1-sol: second turn rolled back whole, third sent.
   oai_sol62_off    gpt-6.2-sol, /thinking off: effort "low" (it rejects "none").
+                   Same cache check: 6.2 never caches `instructions`.
   oai_sol62_toggle gpt-6.2-sol on(high) -> off -> on(max) over one history.
   oai_switch62     gpt-6.2-sol on(high), then /model gpt-6-luna (off): a
                    downgrade, where 6.2 drops replayed reasoning server-side;
@@ -197,12 +199,16 @@ class OAISpy:
                 "reasoning": kw.get("reasoning"),
                 "store": kw.get("store"),
                 "instructions": bool(kw.get("instructions")),
-                "system_in_input": any(m.get("role") in ("system", "developer") for m in inp),
+                "system_items": [i for i, m in enumerate(inp)
+                                 if m.get("role") in ("system", "developer")],
                 "n_input": len(inp),
                 "n_reasoning_replayed": sum(1 for m in inp if m.get("type") == "reasoning"),
             })
             resp = real(**kw)
             self.models.append(resp.model)
+            details = getattr(resp.usage, "input_tokens_details", None)
+            self.requests[-1]["in"] = resp.usage.input_tokens
+            self.requests[-1]["cached"] = getattr(details, "cached_tokens", 0) or 0
             return resp
 
         resp_api.create = create
@@ -395,9 +401,15 @@ def expect_oai(name: str, res: dict) -> list[str]:
     bad = []
     reqs = res["requests"]
     for i, r in enumerate(reqs):
-        if r["store"] is not False or not r["instructions"] or r["system_in_input"]:
+        if r["store"] is not False or r["instructions"] or r["system_items"] != [0]:
             bad.append(f"req{i} store={r['store']} instructions={r['instructions']} "
-                       f"system_in_input={r['system_in_input']}")
+                       f"system_items={r['system_items']}")
+    if name in ("oai_luna_off", "oai_sol62_off"):
+        # One model, one effort, append-only: as in expect_cache, each call
+        # must read back (nearly) the whole previous request.
+        bad += [f"req{i} cached={reqs[i].get('cached')} < 90% of previous "
+                f"input ({reqs[i - 1]['in']})" for i in range(1, len(reqs))
+                if reqs[i].get("cached", 0) < 0.9 * reqs[i - 1]["in"]]
     efforts = [(r["reasoning"] or {}).get("effort") for r in reqs]
     summaries = [(r["reasoning"] or {}).get("summary") for r in reqs]
     if name in ("oai_luna_off", "oai_consult"):
@@ -585,6 +597,9 @@ def main() -> int:
                 f"tool_rounds={res['tool_rounds']} out_tokens={out} nonempty_thinking_blocks={notes}")
         if not model.startswith(("deepseek", "gpt-")):
             line += f"\n    (in, cache_read, cache_write) per call: {cache}"
+        elif model.startswith("gpt-"):
+            line += ("\n    (in, cached) per call: "
+                     f"{[(r.get('in'), r.get('cached')) for r in res['requests']]}")
         print(line + ("" if not bad else "\n    " + "\n    ".join(bad)), flush=True)
         if bad:
             failed.append(name)

@@ -27,9 +27,9 @@ Each model has one of three statuses:
 
 ## OpenAI
 
-Checked November 2026. Every GPT-6, GPT-6.1 and GPT-6.2 model has a 1.05M-token
-context and 128K max output; above 272K input tokens, the input rate doubles and the
-output rate is 1.5x.
+Checked November 2026; `gpt-6.3-astra` in December 2026. Every GPT-6 to GPT-6.3
+model here has a 1.05M-token context and 128K max output; above 272K input
+tokens, the input rate doubles and the output rate is 1.5x.
 
 ### Listed, in picker order
 
@@ -65,6 +65,13 @@ output rate is 1.5x.
     `oai_sol62_toggle` (high, low, max), `oai_switch62` (to Luna) and
     `oai_rollback62` (reasoning items from the first turn replay after the
     second is rolled back; the third turn's input matches the second's) pass.
+  - Until 2026-12-23 sys_agent sent the system prompt in `instructions`, which
+    GPT-6.2 places after the input and bills uncached on every call (OpenAI's
+    prompt caching guide). Only the conversation itself could be cached, and
+    only past the 1,024-token minimum: repeats of a 6,400-token request read
+    back 0 tokens, where `gpt-6-sol` read back all but a few. Sent as a
+    developer message at the start of the input, the same prompt caches on both
+    (probe 2026-12-23), and `oai_sol62_off` now checks it.
 
 ### Live Raspberry Pi benchmark
 
@@ -98,13 +105,24 @@ retried in new sessions. The cause was undetermined. Times, calls and costs
 include only completed trials. Costs apply standard uncached rates to the
 CLI token totals. Actual bills depend on cache reads, writes and retries.
 
+The two Sol costs look alike only because they are uncached. At this revision
+`gpt-6.2-sol` never cached the system prompt, because of where sys_agent put it
+(fixed since; see its entry above). In the simulated-fault replay below, whose
+token counts include cache use, 16 checks cost about $0.087 on `gpt-6-sol` and
+$0.436 on `gpt-6.2-sol`. With the same share cached, the `gpt-6.2-sol` figure
+would be about $0.07.
+
 Luna remains the default for routine checks. It was the fastest OpenAI
 model here and had the lowest estimated cost. The original Sol finished
 without timeouts and had a lower median time than 6.2 Sol. It also lets
 users turn reasoning off. Terra showed no accuracy advantage over Luna
 on these tasks. Mini was outside this comparison.
 
-The command menu limited the test to selecting and interpreting known
+The Pi was healthy throughout: no throttling flags, no pending upgrades, no
+failed service and a clean SMART report. The live test therefore shows that a
+model reads normal output correctly, not that it notices a fault.
+
+The command menu also limited the test to selecting and interpreting known
 checks. It did not measure unrestricted command generation or complex
 repairs. In a separate replay with synthetic faults, Luna passed 13/16
 checks. It misread a historical throttling flag once and chose the wrong
@@ -133,6 +151,12 @@ value (2026-11-16); no model accepts `minimal`.
 - **`gpt-6.1-sol`**: $2/$10. Listed until 2026-11-17, when `gpt-6.2-sol`
   replaced it at the same price. Always reasons (rejects `none`). Its tools
   work only on the Responses API. Not deprecated (2026-11-17).
+- **`gpt-6.3-astra`**: $8/$40, cached input $0.40, 1.05M context, 128K max
+  output (docs, 2026-12-23; knowledge cutoff 2026-05-18). The same price and
+  tier as `gpt-6.2-astra`, so unlisted for the same reason. Always reasons: its
+  unsupported-value 400 lists `low` to `max`, and a tool call works at both ends
+  of that range on the Responses API (probe 2026-12-23). Not live-probed beyond
+  that.
 - **`gpt-6.2-astra`**: $8/$40, cached input $0.40 (docs, 2026-11-17). Cheaper
   than `gpt-6-astra` but still in the `claude-fable-5-2` tier. Always reasons
   (accepts `low` to `max`); not live-probed beyond its effort grades.
