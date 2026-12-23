@@ -7,6 +7,10 @@ command for approval before running it.
 Use it to investigate problems, check disk space, understand running services,
 and maintain a Mac, Linux computer, or Raspberry Pi.
 
+Choose [Codex with your ChatGPT plan](#option-a-codex-with-chatgpt) to use
+your Codex allowance without an API key, or [use an API key](#option-b-api-key)
+from OpenAI, Anthropic, or DeepSeek.
+
 <!-- BEGIN EXAMPLE -->
 ![Example sys_agent session on a Raspberry Pi. At the SYS_AGENT@raspberrypi> prompt the user asks how much disk space is left. sys_agent shows the proposed command (df -h), its reason, and the folder it will run in, then asks "Run? [y]es / [n]o / [e]dit / [q]uit-workflow". After approval it shows the command output, and the answer, labelled "[claude-sonnet-5-5] agent>", summarizes the free space on each drive.](assets/example-session.png)
 <!-- END EXAMPLE -->
@@ -38,9 +42,7 @@ You will need:
 - **A terminal** in which to paste the setup commands below.
 - **Git and uv** installed. Git downloads this project; [uv](https://docs.astral.sh/uv/)
   manages Python and the libraries it needs.
-- **A ChatGPT account with Codex access** and the [Codex CLI](https://developers.openai.com/codex/cli/),
-  or **an API key from OpenAI, Anthropic, or DeepSeek**. API keys use
-  the provider's separate API billing.
+- **One way to sign in** from [step 3](#3-choose-how-to-sign-in).
 
 ### What runs locally, and what is shared?
 
@@ -94,38 +96,65 @@ Keep this terminal open in the `sys_agent` folder for the remaining steps.
 
 ### 3. Choose how to sign in
 
-**Codex with ChatGPT** uses your Codex allowance. Install the Codex CLI,
-run `codex login` and choose ChatGPT. Check that `codex login status`
-reports `Logged in using ChatGPT`. You can now run sys_agent without an API key.
+#### Option A. Codex with ChatGPT
+
+Check that [your ChatGPT plan includes Codex](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan).
+On the computer where you run sys_agent, follow OpenAI’s
+[Codex CLI installation guide](https://learn.chatgpt.com/docs/codex/cli).
+If you run sys_agent on a Raspberry Pi over SSH, install Codex on the Pi.
+
+Run `codex --version` to check the installation. Then choose the
+[sign-in method](https://learn.chatgpt.com/docs/auth) that fits your computer.
+
+- **With a browser**, run `codex login` and choose **Sign in with ChatGPT**.
+- **Over SSH or without a browser**, follow the
+  [device code instructions](https://learn.chatgpt.com/docs/auth#login-on-headless-devices).
+  Enable device code login if needed, then run `codex login --device-auth`
+  and follow the prompts on a device with a browser.
+
+Run `codex login status` and confirm it says `Logged in using ChatGPT`.
+To try one session, run this **in your terminal** from the `sys_agent` folder.
 
 ```bash
 SYS_PROVIDER=codex uv run --python 3.13 sys_agent.py
 ```
 
-To save that choice, put `SYS_PROVIDER=codex` in the configuration file below.
-Use `SYS_CODEX=on` instead to include Codex in the provider picker alongside
-your configured API keys. See [Codex settings](docs/configuration.md#codex-with-chatgpt).
+Check for `provider=codex` at startup. If you reach your Codex limit,
+sys_agent won’t switch to API billing automatically.
 
-**API keys or saved provider settings**
+To make Codex your default, [save this single line in your `.env` file](#save-your-settings).
+Leave the launch command out of the file.
 
+```text
+SYS_PROVIDER=codex
+```
 
-Create a private configuration file:
+#### Option B. API key
+
+You can use sys_agent without installing Codex. API requests are billed
+separately by the provider you choose. [Save the matching line](#save-your-settings)
+with your actual key in place of `YOUR_API_KEY`.
+
+| Provider | Line to put in `.env` |
+|---|---|
+| OpenAI | `OPENAI_API_KEY=YOUR_API_KEY` |
+| Anthropic | `ANTHROPIC_API_KEY=YOUR_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY=YOUR_API_KEY` |
+
+**Want to choose at startup?** Save your API keys and add `SYS_CODEX=on`
+instead of `SYS_PROVIDER=codex`. The picker will offer Codex alongside your
+API providers. Using `/consult` can incur API charges even during a Codex
+session. See [Codex settings](docs/configuration.md#codex-with-chatgpt).
+
+#### Save your settings
+
+Open a private configuration file and paste the setting from your chosen option.
 
 ```bash
 mkdir -p ~/.config/sys_agent
 touch ~/.config/sys_agent/.env
 chmod 600 ~/.config/sys_agent/.env
 nano ~/.config/sys_agent/.env
-```
-
-For API access, add **one** of these lines for the provider you use. Replace
-`YOUR_API_KEY` with your actual key. Do not paste all three unless you have
-keys for all three providers.
-
-```text
-OPENAI_API_KEY=YOUR_API_KEY
-ANTHROPIC_API_KEY=YOUR_API_KEY
-DEEPSEEK_API_KEY=YOUR_API_KEY
 ```
 
 In nano, press **Ctrl-O**, then **Enter** to save, and **Ctrl-X** to exit.
@@ -147,15 +176,15 @@ for the complete list.
 
 ### 4. Start it
 
-From the downloaded `sys_agent` folder:
+After saving your settings, run this from the downloaded `sys_agent` folder.
 
 ```bash
 uv run --python 3.13 sys_agent.py
 ```
 
 On the first run, uv downloads Python if needed and installs the required
-libraries in its cache. Later runs reuse them. If you configured more than one
-AI provider, sys_agent asks which one to use.
+libraries in its cache. Later runs reuse them. If you configure multiple
+providers and leave `SYS_PROVIDER` unset, sys_agent asks which one to use.
 
 Use the same command from this folder for future sessions. You can also set up
 an optional [terminal shortcut](docs/configuration.md#install-a-terminal-shortcut)
@@ -229,6 +258,7 @@ Type these inside sys_agent:
 | `/info` | See the selected AI model and collected system information. |
 | `/version` | See which version you are running and whether it is up to date. |
 | `/facts refresh` | Collect fresh system information and start a new conversation. |
+| `/provider` | See the active provider and available choices. Switching with `/provider codex` or `/provider openai` starts a fresh conversation. |
 | `/consult` | Get a second opinion from your other configured AI providers. |
 | `/exit` | End the session. |
 
