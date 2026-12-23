@@ -7,7 +7,7 @@ This page records why sys_agent's model lists are what they are: each model's
 price, the probe evidence behind each listed model, and why other models are
 unlisted or removed. The lists themselves live in the PROVIDER & MODEL CONFIG
 section of `sys_agent.py` (`DEFAULT_*_MODEL`, `PROVIDER_MODELS`,
-`CONTEXT_WINDOWS`, `_OPENAI_REASONING_EFFORTS`), with the per-model thinking
+`CONTEXT_WINDOWS`, `CODEX_CONTEXT_WINDOWS`, `_OPENAI_REASONING_EFFORTS`), with the per-model thinking
 tables just below it. For advice on choosing a model, see
 [OpenAI models](advanced-usage.md#openai-models) and
 [extended thinking](advanced-usage.md#extended-thinking).
@@ -363,6 +363,33 @@ and 06:00–10:00 UTC, Monday to Friday. Thinking is on by default server-side
   bills the Flash price (probe 2026-10-20: the response `model` reports
   `deepseek-flash`). Its window entry is kept for existing
   `SYS_DEEPSEEK_MODEL` settings.
+
+## Codex
+
+Checked 2026-12-23 with Codex CLI 0.174.0, from `codex debug models`. These are
+OpenAI models used through a ChatGPT plan, so the API prices above do not
+apply. Codex gives them smaller context windows than the API's 1,050,000
+tokens, and sys_agent uses the Codex figure for its context percentage. The
+catalog also lists a `max_context_window` of 872,000, which is not the limit
+in use by default.
+
+### Listed
+
+- **`gpt-6-luna`**: the default. 272,000 context.
+- **`gpt-6-sol`**: 272,000 context.
+- **`gpt-6.2-sol`**: 500,000 context.
+
+All three accept low, medium, high, xhigh and max effort. None can turn
+reasoning off through Codex, so `/thinking off` sends low.
+
+### Unlisted
+
+- **`gpt-6.1-sol`**, **`gpt-6.1-terra`**: 500,000 context.
+- **`gpt-5.6-luna`**, **`gpt-5.6-terra`**, **`gpt-5.6-sol`**, **`gpt-6-astra`**,
+  **`gpt-6.2-astra`**, **`gpt-6.3-astra`**: 272,000 context.
+
+These are in the Codex catalog and `CODEX_CONTEXT_WINDOWS`, but have not been
+tried through sys_agent.
 
 ## Updating this page
 

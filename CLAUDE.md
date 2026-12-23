@@ -1,7 +1,8 @@
 # sys_agent
 
-Single-file Python CLI agent: an LLM (Anthropic, OpenAI, or DeepSeek) proposes
-shell commands via native tool calling; each runs only after per-command human
+Single-file Python CLI agent: an LLM (Anthropic, OpenAI, DeepSeek, or Codex via
+ChatGPT sign-in) proposes shell commands via native tool calling (structured
+output on Codex); each runs only after per-command human
 approval. `sys_agent.py` + PEP 723 inline deps; runs via `uv run sys_agent.py`
 (pip+venv path also documented in `docs/configuration.md`).
 
@@ -29,7 +30,7 @@ out of the README; link to the page that owns it.
   gnureadline's bundled ncurses skips `/lib/terminfo` and reads the terminal
   entry at import (without it, Backspace echoed a space on the Pi).
 - **Model changes touch PROVIDER & MODEL CONFIG only** (`DEFAULT_*_MODEL`,
-  `CONTEXT_WINDOWS`, `PROVIDER_MODELS`, `PROVIDER_MODEL_PREFIXES`) plus
+  `CONTEXT_WINDOWS`, `CODEX_CONTEXT_WINDOWS`, `PROVIDER_MODELS`, `PROVIDER_MODEL_PREFIXES`) plus
   provider-specific request quirks in the provider class. The evidence for a
   model goes in its `docs/models.md` entry, not in config comments, which keep
   only what the code relies on.
@@ -70,9 +71,19 @@ out of the README; link to the page that owns it.
   can tell a cut command from a cut text answer. No server-side fallbacks
   (`fallbacks` param) without discussion: they change which model runs.
 - `DeepSeekProvider` subclasses `ChatCompletionsProvider` (the Chat
-  Completions wire format; DeepSeek is its only user). **Replay contract:**
+  Completions wire format; `CodexProvider` shares only its transcript
+  format). **Replay contract:**
   with `tools` present, `reasoning_content` must be on every replayed
   assistant message or the next call 400s.
+- `CodexProvider` runs one ephemeral `codex exec` per turn. **Codex silently
+  ignores some options:** `-a` and `--disable` placed before `exec` are
+  dropped, and `--disable multi_agent` leaves the sub-agent tools in place.
+  Never trust argv alone: check the request Codex sends and what a tool call
+  can do (`CodexCliTests` in `test_codex.py`, real CLI, fake local API), and
+  re-run it after a Codex upgrade. `$CODEX_HOME/AGENTS.md` cannot be turned off,
+  and prompting around it failed live; do not point `CODEX_HOME` elsewhere,
+  since token refresh writes the login there. An `error` event is not final (reconnects
+  use it); `turn.failed` is. Its context windows are smaller than the API's.
 - `OpenAIProvider` is the Responses API for EVERY OpenAI model: one wire
   format per provider name, which `/model` (switches in place, keeps
   `messages`) and `normalize()` rely on. Never route some OpenAI models to
@@ -122,8 +133,11 @@ startup prior). E.g. battery SoH passes; SoC fails.
 - Defer new rules until a failure recurs; one occurrence is not enough.
 
 ## Verification
-- Baseline: `python3 -m py_compile sys_agent.py && python3 test_consult_render.py`
-  (offline, no keys; must print `RESULT: ALL PASS`).
+- Baseline: `python3 -m py_compile sys_agent.py && python3 test_consult_render.py
+  && python3 test_codex.py` (offline, no keys; must print `RESULT: ALL PASS`,
+  then `OK`). `OK (skipped=2)` means no `codex` on PATH, so the CLI contract
+  went unchecked. On the Pi a non-interactive ssh needs
+  `PATH=$HOME/.local/bin:$PATH`.
 - Hardware harness: `test_hardware.py` — offline and keyless, but needs a pty
   and a real process table, so it is per-host and NOT part of the baseline.
   Run it on the Pi and the Mac before tagging, under BOTH interpreters:

@@ -178,6 +178,30 @@ CONTEXT_WINDOWS: dict[str, int] = {
     "deepseek-v4-pro":         1_000_000,
 }
 
+# Codex gives the same models smaller windows than the API does. These are the
+# context_window values from `codex debug models`, not max_context_window.
+CODEX_CONTEXT_WINDOWS: dict[str, int] = {
+    "gpt-5.6-luna":  272_000,
+    "gpt-5.6-terra": 272_000,
+    "gpt-5.6-sol":   272_000,
+    "gpt-6-astra":   272_000,
+    "gpt-6-luna":    272_000,
+    "gpt-6-sol":     272_000,
+    "gpt-6.1-sol":   500_000,
+    "gpt-6.1-terra": 500_000,
+    "gpt-6.2-astra": 272_000,
+    "gpt-6.2-sol":   500_000,
+    "gpt-6.3-astra": 272_000,
+}
+
+
+def context_window(provider_name: str, model: str) -> int | None:
+    """Window for a model as served by this provider, or None if unknown. An
+    unlisted Codex model stays unknown: its API window would be too large."""
+    table = CODEX_CONTEXT_WINDOWS if provider_name == "codex" else CONTEXT_WINDOWS
+    return table.get(model)
+
+
 # Models suggested by /model. Unlisted names with a recognized prefix still
 # work, with a warning.
 PROVIDER_MODELS: dict[str, tuple[str, ...]] = {
@@ -2911,10 +2935,10 @@ class Usage:
 
     @property
     def context_tokens(self) -> int:
-        # Anthropic reports cached tokens separately, and OpenAIProvider
-        # subtracts them from its input total. DeepSeek's input_tokens still
-        # include cache hits and its cache fields stay zero, so the sum
-        # counts each token once for all three.
+        # Anthropic reports cached tokens separately, and OpenAIProvider and
+        # CodexProvider subtract them from their input totals. DeepSeek's
+        # input_tokens still include cache hits and its cache fields stay
+        # zero, so the sum counts each token once for every provider.
         return self.input_tokens + self.cache_read + self.cache_write
 
 
@@ -3366,11 +3390,24 @@ class CodexProvider(ChatCompletionsProvider):
             schema = os.path.join(directory, "reply.json")
             with open(schema, "w") as f:
                 json.dump(_CODEX_SCHEMA, f)
+            # Codex silently drops -a and --disable placed before `exec`, and
+            # `exec` itself has no -a, hence the -c form for the approval policy.
+            # agents.enabled removes the sub-agent tools that --disable
+            # multi_agent leaves in place. project_doc_max_bytes=0 skips
+            # AGENTS.md files around the temp directory, which another local
+            # user could plant. The user's own $CODEX_HOME/AGENTS.md still
+            # applies: no option skips it, and the model followed it even when
+            # told not to in the prompt or developer_instructions (live,
+            # 2026-12-23). test_codex.py checks these on the real CLI.
             result = subprocess.run([
-                *self.cli, "-a", "never", "exec", "--ignore-user-config",
+                *self.cli, "exec", "--ignore-user-config",
                 "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-                "--disable", "shell_tool", "--disable", "apps", "--disable", "hooks",
-                "--disable", "multi_agent", "-c", 'web_search="disabled"',
+                "-c", 'approval_policy="never"',
+                "--disable", "shell_tool", "--disable", "view_image",
+                "--disable", "apps", "--disable", "hooks",
+                "-c", "agents.enabled=false", "-c", 'web_search="disabled"',
+                "-c", "project_doc_max_bytes=0",
+                "-c", "skills.include_instructions=false",
                 "-c", f'model_reasoning_effort="{effort if thinking else "low"}"',
                 "--model", self.model, "--json", "--output-schema", schema, "-",
             ], cwd=directory, env=self.env, input=prompt, text=True,
@@ -3383,27 +3420,42 @@ class CodexProvider(ChatCompletionsProvider):
     def _parse_turn(self, output: str) -> ChatTurn:
         final = None
         usage = None
+        last_error = ""
         for line in output.splitlines():
             event = json.loads(line)
             kind = event["type"]
-            if kind in ("turn.failed", "error"):
-                raise RuntimeError(f"Codex: {event.get('error') or event.get('message')}")
+            if kind == "turn.failed":
+                raise RuntimeError(f"Codex: {event.get('error')}")
+            if kind == "error":
+                # Not final: Codex also reports each reconnect attempt this
+                # way, then completes the turn normally.
+                last_error = str(event.get("message") or event)
             if kind == "item.completed" and event["item"]["type"] == "agent_message":
                 final = event["item"]["text"]
             if kind == "turn.completed":
                 usage = event["usage"]
         if not final or usage is None:
-            raise ValueError("Codex did not return a complete turn")
+            raise ValueError("Codex did not return a complete turn"
+                             + (f": {last_error}" if last_error else ""))
         reply = json.loads(final)
         text, commands = reply["text"], reply["commands"]
+        # The REPL returns a bad command to the model as a tool error, so only
+        # a reply with nothing usable in it fails here.
         if (not isinstance(text, str) or not isinstance(commands, list)
-                or not (text.strip() or commands)
-                or any(parse_command_args(args)[2] for args in commands)):
-            raise ValueError("Invalid Codex reply or command")
+                or not (text.strip() or commands)):
+            raise ValueError("Invalid Codex reply")
         calls = [ToolCall(uuid.uuid4().hex, TOOL_NAME, args) for args in commands]
-        cached = usage.get("cached_input_tokens", 0)
-        return ChatTurn(text, calls, self.render_assistant(text, calls),
-                        Usage(usage["input_tokens"] - cached, usage["output_tokens"], cached))
+        # Like Responses, the input total includes both cache classes.
+        reads = usage.get("cached_input_tokens", 0)
+        writes = usage.get("cache_write_input_tokens", 0)
+        return ChatTurn(
+            text=text, tool_calls=calls,
+            raw_message=self.render_assistant(text, calls),
+            usage=Usage(
+                input_tokens=usage["input_tokens"] - reads - writes,
+                output_tokens=usage["output_tokens"],
+                cache_read=reads, cache_write=writes,
+            ))
 
 
 class DeepSeekProvider(ChatCompletionsProvider):
@@ -3917,7 +3969,7 @@ def _select_model(provider_name: str, current: str) -> str | None:
     print(banner(f"Models for {provider_name}:"))
     for idx, name in enumerate(models, 1):
         marker = dim("  (current)") if name == current else ""
-        ctx = CONTEXT_WINDOWS.get(name)
+        ctx = context_window(provider_name, name)
         ctx_str = dim(f"  [{ctx:,} ctx]") if ctx else ""
         print(f"  [{idx}] {name}{ctx_str}{marker}")
     try:
@@ -4070,11 +4122,11 @@ def context_display(used: int, window: int | None) -> str:
 def unlisted_model_warning(provider_name: str, model: str) -> str:
     """Warning for a prefix-matched model absent from PROVIDER_MODELS.
 
-    The context-% hedge applies only when CONTEXT_WINDOWS lacks the model;
+    The context-% hedge applies only when context_window() lacks the model;
     deliberately-unlisted models (claude-fable-5, gpt-5.6-sol, gpt-6.2-astra)
     have windows recorded and display context-% normally.
     """
-    tail = ("" if model in CONTEXT_WINDOWS
+    tail = ("" if context_window(provider_name, model)
             else "; context-% may be unavailable")
     if provider_name == "anthropic" and _thinking_unverified(model):
         tail += ("; its thinking default is unverified, so /thinking off "
@@ -4715,7 +4767,7 @@ def run_repl(provider: Provider) -> None:
     session_in = 0                       # cumulative prompt tokens (cached incl.)
     session_out = 0                      # cumulative output tokens this session
     last_usage = Usage()                 # token usage from most recent call
-    ctx_window = CONTEXT_WINDOWS.get(provider.model)   # may be None
+    ctx_window = context_window(provider.name, provider.model)   # may be None
     # Keep the last aborted question for /consult, even after a provider
     # switch. Clear it after the next normally completed turn.
     aborted_turn_events: list[CanonicalEvent] | None = None
@@ -4926,7 +4978,7 @@ def run_repl(provider: Provider) -> None:
             untold_ran.clear()
             session_in = session_out = 0
             last_usage = Usage()
-            ctx_window = CONTEXT_WINDOWS.get(provider.model)
+            ctx_window = context_window(provider.name, provider.model)
             print(dim(
                 f"[provider switched to {provider.name}; model={provider.model}; "
                 "conversation/token counters reset]"
@@ -4953,7 +5005,7 @@ def run_repl(provider: Provider) -> None:
             if chosen is None or chosen == provider.model:
                 continue
             provider.model = chosen
-            ctx_window = CONTEXT_WINDOWS.get(provider.model)
+            ctx_window = context_window(provider.name, provider.model)
             print(dim(f"[model switched to {provider.model}]"))
             continue
         if meta.startswith("/facts"):

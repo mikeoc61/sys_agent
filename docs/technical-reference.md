@@ -624,6 +624,10 @@ thinking path (`reasoning_effort` plus `reasoning_content` preservation).
 `CodexProvider` uses the same transcript format as DeepSeek, sends it on
 stdin to `codex exec`, and converts structured command proposals into
 `ToolCall` objects after a completed turn. The CLI handles ChatGPT sign-in.
+Reconnect notices are ignored if the turn then completes. A failed or
+incomplete turn is an error, and none of its commands are proposed.
+`test_codex.py` runs the installed CLI against a fake local API to check which
+tools the model is offered and that a write is refused.
 `OpenAIProvider` uses the Responses API for every OpenAI model, so one
 provider name always means one message format. That is what lets `/model`
 keep the conversation. The system prompt is sent as a developer message at the
@@ -657,7 +661,7 @@ because that transcript is sent only once.
 With `/tokens on`, the per-turn line shows `in` (uncached), `cache(r=… w=…)`
 (read and written), and a session input total that counts all three. DeepSeek is
 the exception: its cache hits are not split out, so its `in` is the whole prompt
-and no `cache` part is shown. OpenAI
+and no `cache` part is shown. OpenAI, Codex
 and DeepSeek cache on their own; sys_agent sends them no cache settings. For
 OpenAI the position of the system prompt still matters: GPT-6.2 never caches the
 `instructions` field, so sys_agent sends the prompt as a developer message

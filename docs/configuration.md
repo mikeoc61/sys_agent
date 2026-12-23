@@ -76,11 +76,18 @@ with 0.174.0). Run `codex login` with ChatGPT on the machine running sys_agent.
 default. You can also switch directly with `/provider codex` in any session.
 
 sys_agent checks for ChatGPT login before each call and runs an ephemeral,
-read-only `codex exec` with shell tools disabled and user config ignored.
+read-only `codex exec`. Codex's own shell, image viewing, web search and
+sub-agent tools are off, it cannot ask to leave its sandbox, and your
+`config.toml` and skills are not used. A global `~/.codex/AGENTS.md` **does**
+still apply, because Codex has no option to skip it. If you have one, its
+instructions can change how the model replies and what it proposes. Commands
+still need your approval.
 Each call replays the transcript, including host facts and command output.
 The CLI adds instructions of its own, so even short requests can use substantial
 input tokens. Commands come back as proposals for sys_agent's usual approval
 and execution flow. With `/thinking off`, Codex uses low reasoning effort.
+Context use is measured against Codex's own limits, which are smaller than the
+API's for the same models. See [Codex models](models.md#codex).
 
 Codex errors and usage limits do not trigger API fallback. Switching to
 `/provider openai` uses `OPENAI_API_KEY`. **`/consult` contacts every other
