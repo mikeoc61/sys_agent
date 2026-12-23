@@ -25,14 +25,13 @@ class ModelWatchTests(unittest.TestCase):
     def test_baseline_then_new_model_and_metadata_change(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "watch.json"
-            first = {
-                "gpt-5.4-mini": {"created": 1},
-                "gpt-4.1-nano": {"created": 1},
-                "gpt-6-luna": {"created": 1},
-                "gpt-6-sol": {"created": 1},
-                "gpt-6.1-terra": {"created": 1},
-            }
-            second = dict(first, **{"gpt-6-luna": {"created": 2},
+            # Built from the live catalogue: a listed model missing from the
+            # inventory is itself a review signal, so a fixed list goes stale.
+            default = model_watch.agent.DEFAULT_MODELS["openai"]
+            first = {name: {"created": 1} for name in
+                     (*model_watch.agent.PROVIDER_MODELS["openai"], default,
+                      "gpt-unlisted")}
+            second = dict(first, **{default: {"created": 2},
                                     "gpt-6-new": {"created": 2}})
             with patch.dict(os.environ, {"OPENAI_API_KEY": "secret",
                                       "ANTHROPIC_API_KEY": "",
@@ -50,7 +49,7 @@ class ModelWatchTests(unittest.TestCase):
                              ["gpt-6-new"])
             self.assertTrue(openai["new_models"][0]["name_prefix_match"])
             self.assertEqual([item["id"] for item in openai["metadata_changes"]],
-                             ["gpt-6-luna"])
+                             [default])
             self.assertTrue(changed["needs_review"])
             self.assertTrue(changed["new_signal"])
             self.assertFalse(steady["new_signal"])
