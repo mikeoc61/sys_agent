@@ -4,7 +4,7 @@
 [Advanced usage](advanced-usage.md) ·
 [Technical reference](technical-reference.md)
 
-Settings are optional once you have added an API key. This page covers the full
+Settings are optional once you have configured a provider. This page covers the full
 configuration and alternative installation methods.
 
 ## Configuration
@@ -30,7 +30,7 @@ startup. That warn-and-continue handling covers the numeric settings
 
 Two settings behave differently. `SYS_PROVIDER` is validated separately and
 **does** exit with an error message: an unrecognized provider name, or a valid
-one whose API key is not set, stops startup rather than falling back. The
+one without credentials, stops startup rather than falling back. The
 `SYS_*_MODEL` strings are not validated here at all — pinning an unlisted model
 is a supported escape hatch, so a typo in one surfaces later as a warning from
 `/model` or as an API error, not as a `[config]` line.
@@ -67,14 +67,35 @@ SYS_ANTHROPIC_MODEL=claude-sonnet-5-6
 SYS_DEEPSEEK_MODEL=deepseek-flash
 ```
 
+### Codex with ChatGPT
+
+Use a current [Codex CLI](https://developers.openai.com/codex/cli/) (tested
+with 0.174.0). Run `codex login` with ChatGPT on the machine running sys_agent.
+`SYS_PROVIDER=codex` selects it directly and enables it for consultations.
+`SYS_CODEX=on` adds it to the picker and consultations without selecting a
+default. You can also switch directly with `/provider codex` in any session.
+
+sys_agent checks for ChatGPT login before each call and runs an ephemeral,
+read-only `codex exec` with shell tools disabled and user config ignored.
+Each call replays the transcript, including host facts and command output.
+The CLI adds instructions of its own, so even short requests can use substantial
+input tokens. Commands come back as proposals for sys_agent's usual approval
+and execution flow. With `/thinking off`, Codex uses low reasoning effort.
+
+Codex errors and usage limits do not trigger API fallback. Switching to
+`/provider openai` uses `OPENAI_API_KEY`. **`/consult` contacts every other
+configured provider**, which can incur API charges even while Codex is active.
+
 ### All environment variables
 
 | Var | Purpose | Default |
 |---|---|---|
-| `OPENAI_API_KEY` | OpenAI auth (one of the three required) | — |
-| `ANTHROPIC_API_KEY` | Anthropic auth (one of the three required) | — |
-| `DEEPSEEK_API_KEY` | DeepSeek auth (one of the three required) | — |
-| `SYS_PROVIDER` | Skip provider prompt: `openai`, `anthropic`, or `deepseek` | (prompt) |
+| `OPENAI_API_KEY` | OpenAI auth | — |
+| `ANTHROPIC_API_KEY` | Anthropic auth | — |
+| `DEEPSEEK_API_KEY` | DeepSeek auth | — |
+| `SYS_PROVIDER` | Skip provider prompt: `openai`, `codex`, `anthropic`, or `deepseek` | (prompt) |
+| `SYS_CODEX` | Include Codex in the picker and consultations | `off` |
+| `SYS_CODEX_MODEL` | Codex CLI model | `gpt-6-luna` |
 | `SYS_OPENAI_MODEL` | OpenAI model string (default is the low-cost pick; see [OpenAI models](advanced-usage.md#openai-models)) | `gpt-6-luna` |
 | `SYS_ANTHROPIC_MODEL` | Anthropic model string | `claude-haiku-5-5` |
 | `SYS_DEEPSEEK_MODEL` | DeepSeek model string | `deepseek-flash` |

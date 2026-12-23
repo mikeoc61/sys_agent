@@ -593,6 +593,7 @@ line per command); truncate with `> ~/.config/sys_agent/audit.log`.
                   │            Provider abstraction             │
                   │ OpenAIProvider (Responses) |                │
                   │ AnthropicProvider |                         │
+                  │ CodexProvider (ChatGPT via Codex CLI)       │
                   │ DeepSeekProvider (Chat Completions)         │
                   └──────────────┬──────────────────────────────┘
                                  │  HTTPS + tool calling
@@ -620,6 +621,9 @@ Anthropic batches all `tool_result` blocks into a single user message.
 `DeepSeekProvider` builds on `ChatCompletionsProvider`, which holds the Chat
 Completions message format, and adds DeepSeek's client (base URL + key) and
 thinking path (`reasoning_effort` plus `reasoning_content` preservation).
+`CodexProvider` uses the same transcript format as DeepSeek, sends it on
+stdin to `codex exec`, and converts structured command proposals into
+`ToolCall` objects after a completed turn. The CLI handles ChatGPT sign-in.
 `OpenAIProvider` uses the Responses API for every OpenAI model, so one
 provider name always means one message format. That is what lets `/model`
 keep the conversation. The system prompt is sent as a developer message at the

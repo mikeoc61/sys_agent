@@ -38,11 +38,9 @@ You will need:
 - **A terminal** in which to paste the setup commands below.
 - **Git and uv** installed. Git downloads this project; [uv](https://docs.astral.sh/uv/)
   manages Python and the libraries it needs.
-- **An API key from OpenAI, Anthropic, or DeepSeek.** This is a private access
-  key for the AI service you choose. One provider is enough. Check that
-  provider's API billing before use; do not assume a chat subscription
-  includes it. See [OpenAI models](docs/advanced-usage.md#openai-models)
-  for the OpenAI choices.
+- **A ChatGPT account with Codex access** and the [Codex CLI](https://developers.openai.com/codex/cli/),
+  or **an API key from OpenAI, Anthropic, or DeepSeek**. API keys use
+  the provider's separate API billing.
 
 ### What runs locally, and what is shared?
 
@@ -94,7 +92,22 @@ cd sys_agent
 
 Keep this terminal open in the `sys_agent` folder for the remaining steps.
 
-### 3. Add your API key
+### 3. Choose how to sign in
+
+**Codex with ChatGPT** uses your Codex allowance. Install the Codex CLI,
+run `codex login` and choose ChatGPT. Check that `codex login status`
+reports `Logged in using ChatGPT`. You can now run sys_agent without an API key.
+
+```bash
+SYS_PROVIDER=codex uv run --python 3.13 sys_agent.py
+```
+
+To save that choice, put `SYS_PROVIDER=codex` in the configuration file below.
+Use `SYS_CODEX=on` instead to include Codex in the provider picker alongside
+your configured API keys. See [Codex settings](docs/configuration.md#codex-with-chatgpt).
+
+**API keys or saved provider settings**
+
 
 Create a private configuration file:
 
@@ -105,7 +118,7 @@ chmod 600 ~/.config/sys_agent/.env
 nano ~/.config/sys_agent/.env
 ```
 
-In the editor, add **one** of these lines for the provider you use. Replace
+For API access, add **one** of these lines for the provider you use. Replace
 `YOUR_API_KEY` with your actual key. Do not paste all three unless you have
 keys for all three providers.
 
@@ -242,9 +255,9 @@ Press Ctrl-C before the closing `"""` to discard the text. See
 
 ### Get a second opinion
 
-If you have keys for more than one provider, `/consult` asks the others how
+If you configure more than one provider, `/consult` asks the others how
 they would approach your latest question. It displays suggestions without
-running any commands and makes additional API requests.
+running any commands and uses each consulted provider’s allowance or API billing.
 
 To compare suggestions before executing anything, stop at the first approval
 prompt with `q`, then type `/consult`. See

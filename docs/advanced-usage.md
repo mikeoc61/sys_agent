@@ -33,7 +33,7 @@ prompt with the session unchanged.
 | `/consult` | Second opinion: ask the other configured providers how they'd open the current question (executes nothing) |
 | `/consult --fresh` | Same, but consult the question alone — no prior conversation history |
 | `/provider` | Show current provider/model and available providers |
-| `/provider openai\|anthropic\|deepseek` | Switch provider and reset conversation/token counters |
+| `/provider openai\|codex\|anthropic\|deepseek` | Switch provider and reset conversation/token counters |
 | `/model` | Show current model/context-window metadata |
 | `/model MODEL_NAME` | Switch the model used by the active provider |
 | `/facts` | Print current host facts |
@@ -47,6 +47,7 @@ Provider and model selection are no longer startup-only. During a session:
 ```text
 /provider
 /provider openai
+/provider codex
 /provider anthropic
 /provider deepseek
 /model
@@ -152,8 +153,8 @@ to auto-pick a winner; it is to surface agreement or disagreement so you decide.
 /consult --fresh
 ```
 
-Requires at least one *other* provider key configured — with a single key there
-is nothing to consult.
+Requires another configured provider. Enable Codex with `SYS_CODEX=on` or
+`SYS_PROVIDER=codex`. Consultations with API providers use their API billing.
 
 **What you see.** Each consulted provider works the question independently from
 the same context the active provider had, and — because consult executes
