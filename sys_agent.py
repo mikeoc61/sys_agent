@@ -2899,13 +2899,12 @@ class ToolCall:
 class Usage:
     input_tokens: int = 0       # non-cached input tokens sent THIS call
     output_tokens: int = 0      # tokens generated THIS call
-    cache_read: int = 0         # input tokens read from prompt cache (Anthropic)
-    cache_write: int = 0        # input tokens written to prompt cache (Anthropic)
+    cache_read: int = 0         # input tokens read from prompt cache
+    cache_write: int = 0        # input tokens written to prompt cache
 
     @property
     def context_tokens(self) -> int:
-        # Anthropic reports cached tokens separately. OpenAI and DeepSeek
-        # already include them in input_tokens, so their cache fields stay zero.
+        # Providers split out cache counts before constructing Usage.
         return self.input_tokens + self.cache_read + self.cache_write
 
 
@@ -3148,13 +3147,19 @@ class OpenAIProvider(Provider):
                                      for s in it.get("summary") or [])
         stop, stop_detail = self._classify_status(resp, refusal)
         usage = resp.usage
+        # Responses includes both cache classes in the input total.
+        details = getattr(usage, "input_tokens_details", None)
+        reads = getattr(details, "cached_tokens", 0) or 0
+        writes = getattr(details, "cache_write_tokens", 0) or 0
+        total = getattr(usage, "input_tokens", 0) or 0
         return ChatTurn(
             text="".join(text_parts),
             tool_calls=calls,
             raw_message=items,
-            # Cached tokens are already included in input_tokens.
             usage=Usage(
-                input_tokens=getattr(usage, "input_tokens", 0) or 0,
+                input_tokens=total - reads - writes,
+                cache_read=reads,
+                cache_write=writes,
                 output_tokens=getattr(usage, "output_tokens", 0) or 0,
             ),
             thinking_text="\n\n".join(p for p in summary_parts if p),
@@ -4506,7 +4511,7 @@ def run_consult(
                   ref_aborted, fresh)
 
     # Report consult costs separately from the live conversation's token totals.
-    c_in = sum(t.usage.input_tokens for _, _, t in consult_results
+    c_in = sum(t.usage.context_tokens for _, _, t in consult_results
                if not isinstance(t, str))
     c_out = sum(t.usage.output_tokens for _, _, t in consult_results
                 if not isinstance(t, str))
@@ -4581,7 +4586,7 @@ def run_repl(provider: Provider) -> None:
         ctx_part = context_display(u.context_tokens, ctx_window)
         cache_part = (
             f" cache(r={u.cache_read} w={u.cache_write})"
-            if (u.cache_read or u.cache_write) else ""
+            if (provider.name == "openai" or u.cache_read or u.cache_write) else ""
         )
         return dim(
             f"[tokens turn: in={u.input_tokens} out={u.output_tokens}{cache_part}  "

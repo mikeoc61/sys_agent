@@ -23,7 +23,7 @@ prompt with the session unchanged.
 | `/auto on\|off` | Skip approval prompt (hard-deny list still applies) |
 | `/thinking on\|off` | Toggle extended thinking — Anthropic / DeepSeek (takes effect next turn) |
 | `/effort [level]` | Thinking depth — Anthropic adaptive (all 5), DeepSeek (`low`/`high`/`max`); shows the effective grade; needs `/thinking on` |
-| `/tokens on\|off` | Toggle per-turn token-usage line |
+| `/tokens on\|off` | Toggle per-call token counts. For OpenAI and Anthropic, `in` excludes reported cache reads (`r`) and writes (`w`). Session input includes all three. |
 | `/tokens` | Print current snapshot without changing toggle |
 | `/color on\|off` | Toggle ANSI color output |
 | `/audit` | Show audit-log status (enabled, path, body capture) |

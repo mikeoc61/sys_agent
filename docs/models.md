@@ -71,7 +71,8 @@ tokens, the input rate doubles and the output rate is 1.5x.
     only past the 1,024-token minimum: repeats of a 6,400-token request read
     back 0 tokens, where `gpt-6-sol` read back all but a few. Sent as a
     developer message at the start of the input, the same prompt caches on both
-    (probe 2026-12-23), and `oai_sol62_off` now checks it.
+    (probe 2026-12-23), and `oai_sol62_off` now checks it. One read below
+    90% of the preceding input warns. Two or more in one check fail it.
 
 ### Live Raspberry Pi benchmark
 
@@ -128,6 +129,34 @@ repairs. In a separate replay with synthetic faults, Luna passed 13/16
 checks. It misread a historical throttling flag once and chose the wrong
 report twice when checking replication freshness. The other four models
 passed 16/16 in that replay.
+
+### Sol fault diagnosis with cache accounting
+
+On 2026-12-23, both Sol models ran eight fault drills twice in the Pi CLI
+with the developer-message fix and `/tokens on`. Each prompt combined a
+synthetic incident with live read-only checks. The incidents covered memory
+pressure, undervoltage, inode exhaustion, stale Bitcoin sync, a service
+restart loop, container health, package removals and rising NVMe errors.
+Each task started with `/reset`. The second pass reversed the order.
+With `/thinking off`, Sol used `none` and 6.2 Sol used `low`.
+
+| Model | Correct diagnoses | Median | API calls | Input read from cache | Cost for 16 drills |
+|---|---:|---:|---:|---:|---:|
+| `gpt-6-sol` | 16/16 | 4.79 s | 44 | 95.58% | $0.1229 |
+| `gpt-6.2-sol` | 16/16 | 5.92 s | 41 | 95.30% | $0.0927 |
+
+Both models distinguished the incident from the live readings. Each ran
+28 commands from an approved menu, including two SMART permission failures
+and their successful retries. Neither session timed out. The test did not
+measure unrestricted command selection or repairs.
+
+Costs use the API's measured ordinary input, cache reads, cache writes and
+output at standard rates. Both models cost $2/$2.50/$10 per million ordinary
+input, write and output tokens respectively. Reads cost $0.20 on
+[Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) and $0.10 on
+[6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol). This
+accounts for most of the 24.5% saving. The drills shared a large prompt
+prefix across calls. Cold sessions can have a different cost profile.
 
 ### Why the Responses API
 

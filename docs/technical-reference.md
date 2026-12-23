@@ -655,9 +655,11 @@ With `/tokens on`, the per-turn line shows `in` (uncached), `cache(r=… w=…)`
 and DeepSeek cache on their own; sys_agent sends them no cache settings. For
 OpenAI the position of the system prompt still matters: GPT-6.2 never caches the
 `instructions` field, so sys_agent sends the prompt as a developer message
-instead. OpenAI's `input_tokens` already includes its cached tokens (3,042 of
-3,045 on a repeat call, probed 2026-11-16), so no separate cache column is shown
-for OpenAI.
+instead. OpenAI's API input total includes cache reads and writes. sys_agent
+subtracts both from the per-call `in` figure and shows them as `r` and `w`,
+including zeros. Missing cache counts default to zero. The context and session
+totals include each token once. In `/info`, `last_call_input_tokens` is the
+remaining input after subtracting the two reported cache counts.
 
 ### Packaging
 

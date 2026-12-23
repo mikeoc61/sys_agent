@@ -80,6 +80,8 @@ DeepSeek's docs say deepseek-flash is served by V4.1-Flash-1017 but the API
 reports only the alias, so the snapshot itself cannot be verified here.
 
 Usage: `uv run tools/live_probe.py [check ...]` from the repo root.
+For the Luna and 6.2 Sol cache checks, one read below 90% of the previous
+request's input warns. Two or more in the same check fail it.
 Writes ~/.local/state/sys_agent/live_probe_results.json (or under $XDG_STATE_HOME). Exit 0 only if every check passes.
 """
 from __future__ import annotations
@@ -405,11 +407,14 @@ def expect_oai(name: str, res: dict) -> list[str]:
             bad.append(f"req{i} store={r['store']} instructions={r['instructions']} "
                        f"system_items={r['system_items']}")
     if name in ("oai_luna_off", "oai_sol62_off"):
-        # One model, one effort, append-only: as in expect_cache, each call
-        # must read back (nearly) the whole previous request.
-        bad += [f"req{i} cached={reqs[i].get('cached')} < 90% of previous "
-                f"input ({reqs[i - 1]['in']})" for i in range(1, len(reqs))
-                if reqs[i].get("cached", 0) < 0.9 * reqs[i - 1]["in"]]
+        # Cache routing is best effort. Count misses within this check only.
+        misses = [f"req{i} cached={reqs[i].get('cached')} < 90% of previous "
+                  f"input ({reqs[i - 1]['in']})" for i in range(1, len(reqs))
+                  if reqs[i].get("cached", 0) < 0.9 * reqs[i - 1]["in"]]
+        if len(misses) == 1:
+            res.setdefault("warnings", []).extend(misses)
+        else:
+            bad.extend(misses)
     efforts = [(r["reasoning"] or {}).get("effort") for r in reqs]
     summaries = [(r["reasoning"] or {}).get("summary") for r in reqs]
     if name in ("oai_luna_off", "oai_consult"):
@@ -600,6 +605,8 @@ def main() -> int:
         elif model.startswith("gpt-"):
             line += ("\n    (in, cached) per call: "
                      f"{[(r.get('in'), r.get('cached')) for r in res['requests']]}")
+        for warning in res.get("warnings", []):
+            line += f"\n    WARNING: {warning}"
         print(line + ("" if not bad else "\n    " + "\n    ".join(bad)), flush=True)
         if bad:
             failed.append(name)

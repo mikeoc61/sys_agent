@@ -451,7 +451,8 @@ class _FakeResponses:
         return _NS(status=self.status, error=None,
                    incomplete_details=_NS(reason=self.reason) if self.reason else None,
                    output=[_Item(d) for d in self.output],
-                   usage=_NS(input_tokens=self.usage[0], output_tokens=self.usage[1]))
+                   usage=_NS(input_tokens=self.usage[0], output_tokens=self.usage[1],
+                             input_tokens_details=self.usage[2] if len(self.usage) > 2 else None))
 # Chat Completions fake for the DeepSeek checks below.
 class _FakeCompletions:
     def __init__(self) -> None: self.kwargs: dict = {}
@@ -530,7 +531,12 @@ _live = [
      "arguments": json.dumps({"command": "uname -r", "explanation": "kernel"}),
      "status": "completed"},
 ]
-_p, _fr = _oai("gpt-6.1-sol", output=_live, usage=(3045, 40))
+for _details, _expected in [(None, S.Usage(3045, 40)),
+                            (_NS(cached_tokens=3000), S.Usage(45, 40, 3000))]:
+    _partial, _ = _oai("gpt-6-sol", usage=(3045, 40, _details))
+    assert _partial.chat([], SYS).usage == _expected
+_p, _fr = _oai("gpt-6.1-sol", output=_live,
+               usage=(3045, 40, _NS(cached_tokens=2000, cache_write_tokens=1000)))
 _t = _p.chat([{"role": "user", "content": "kernel?"}], SYS, thinking=True)
 _hist = [{"role": "user", "content": "kernel?"}]
 _p.append_assistant(_hist, _t)
@@ -539,7 +545,8 @@ _ev = S.normalize("openai", _hist)
 ok_parse = (
     _t.stop == "" and _t.text == "" and _t.thinking_text == "Need uname."
     and [(c.id, c.arguments["command"]) for c in _t.tool_calls] == [("call_A", "uname -r")]
-    and _t.usage.context_tokens == 3045            # input_tokens already includes cached
+    and _t.usage == S.Usage(input_tokens=45, output_tokens=40, cache_read=2000, cache_write=1000)
+    and _t.usage.context_tokens == 3045
     and _hist[1].get("encrypted_content") == "gAAAA-opaque" and _hist[1].get("type") == "reasoning"
     and _hist[-1] == {"type": "function_call_output", "call_id": "call_A", "output": "6.12.25"}
     and [e.kind for e in _ev] == ["user", "assistant", "tool_results"]
@@ -1922,16 +1929,28 @@ print(f"[session] SSH detected by env or ancestor, never a false 'local': "
       f"{'OK' if ok_via else f'FAIL {_got}'}")
 if not ok_via: fails.append("session-via")
 
+# The OpenAI probe tolerates one low cache read, but reports repeated misses.
+from tools.live_probe import expect_oai
+for _probe, _effort in (("oai_luna_off", "none"), ("oai_sol62_off", "low")):
+    for _reads, _warnings, _errors in [([9000, 9500], 0, 0), ([0, 9500], 1, 0),
+                                      ([8999, 9500, 0], 0, 2)]:
+        _res = {"requests": [{"store": False, "instructions": False, "system_items": [0],
+                              "reasoning": {"effort": _effort}, "in": 10000, "cached": r}
+                             for r in [0] + _reads], "turns": []}
+        assert len(expect_oai(_probe, _res)) == _errors
+        assert len(_res.get("warnings", [])) == _warnings
+
 # 29) /info's context_used_last_call in a real REPL: 0 before any call (it
 #     once showed the whole window as used), the real count after one, and
 #     the count without a percentage when the model's window is unknown.
-_i29 = iter(["/info", "hello", "/info", "/model gpt-9-nova", "/info"])
+_i29 = iter(["/info", "/tokens on", "hello", "/info", "/model gpt-9-nova", "/info"])
 def _in29(prompt: str) -> str:
     try: return next(_i29)
     except StopIteration: raise EOFError
 _p29 = _mk(S.OpenAIProvider, "openai", "gpt-6-luna")
 _p29.chat = lambda *a, **k: S.ChatTurn(
-    text="hi", tool_calls=[], usage=S.Usage(input_tokens=10500, output_tokens=2),
+    text="hi", tool_calls=[], usage=S.Usage(input_tokens=500, output_tokens=2,
+                                          cache_read=9000, cache_write=1000),
     raw_message=[{"type": "message", "role": "assistant",
                   "content": [{"type": "output_text", "text": "hi"}]}])
 _saved29 = (S.gather_host_facts, S.build_system_prompt, S.colored_input,
@@ -1949,8 +1968,9 @@ finally:
      S.SHOW_DISCLAIMER, S._audit_path, S._update_check) = _saved29
 import re as _re29
 _got29 = _re29.findall(r'"context_used_last_call": "([^"]*)"', _b29.getvalue())
-ok_info = _got29 == ["0/1050000 (0.0%)", "10500/1050000 (1.0%)",
-                     "10500 (window unknown)"]
+ok_info = (_got29 == ["0/1050000 (0.0%)", "10500/1050000 (1.0%)",
+                      "10500 (window unknown)"]
+           and "in=500 out=2 cache(r=9000 w=1000)  session: in=10500 out=2" in _b29.getvalue())
 print(f"[info] context use before a call, after one, and with no known window: "
       f"{'OK' if ok_info else f'FAIL {_got29}'}")
 if not ok_info: fails.append("info-context")
